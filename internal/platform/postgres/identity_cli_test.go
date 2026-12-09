@@ -181,7 +181,7 @@ func TestCLIEnrollmentRequiresExactFreshBrowserConsentAndSurvivesBrowserLogoutOn
 	if _, _, e = postgres.NewDirectoryStore(pool).IssueToken(ctx, p, directory.TokenInput{RequestID: requestID(t), Label: child.Record.Label, Scopes: child.Record.Scopes, TTLSeconds: 60}, child.Record); e != nil {
 		t.Fatal(e)
 	}
-	if e = store.Logout(ctx, domain.SecretHash(domain.SessionPrefix, cookie), cfg.Fingerprint()); e != nil {
+	if e = store.Logout(ctx, domain.SecretHash(domain.SessionPrefix, cookie), cfg.Fingerprint(), ""); e != nil {
 		t.Fatal(e)
 	}
 	if _, e = creds.Authenticate(ctx, secrets.Credential); e != nil {

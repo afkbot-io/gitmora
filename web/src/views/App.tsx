@@ -106,6 +106,17 @@ export function App() {
     return () => clearTimeout(timer);
   }, [me, client]);
 
+  async function passwordLogin(
+    username: string,
+    password: string,
+  ): Promise<void> {
+    await client.request("/v1/auth/login", { username, password });
+    const current = await client.request<Me>("/v1/me");
+    authenticated.current = true;
+    setError("");
+    setMe(current);
+  }
+
   async function logout(): Promise<void> {
     // Hide evidence immediately. A failed cookie logout remains visible and retryable.
     setMe(null);
@@ -116,7 +127,8 @@ export function App() {
     try {
       client.clear();
       // Also close a cookie session left behind by a failed earlier logout.
-      if (config.enabled) await client.request("/v1/auth/logout", {});
+      if (config.enabled || config.password_enabled)
+        await client.request("/v1/auth/logout", {});
     } catch (e) {
       if (!aborted(e) && !(e instanceof ApiError && e.status === 401)) {
         setLogoutFailed(true);
@@ -135,6 +147,7 @@ export function App() {
         checking={checking}
         error={error}
         retryLogout={logoutFailed ? logout : undefined}
+        passwordLogin={passwordLogin}
         {...(cliCode ? { loginHref: cliLoginPath(cliCode) } : {})}
       />
     );

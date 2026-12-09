@@ -55,6 +55,7 @@ export interface Page<T> {
   next_id?: string;
 }
 export interface AuthConfig {
+  password_enabled?: boolean;
   registration_enabled?: boolean;
   enabled: boolean;
   issuer?: string;

@@ -42,6 +42,38 @@ The generated first realm account is `gitmora.admin`. Only its owner retrieves t
 
 The IdP gateway strips application cookies/bearer keys and confines provider cookies to host-only `/auth` paths. Same-origin apps still share a browser origin; path/cookie controls are not origin isolation.
 
+## Общий вход для Notemora, UCaseLab и Tasktopia
+
+Используйте текущий realm Gitmora. Его issuer можно взять из конфигурации
+OIDC Gitmora, например `https://gitmora.example.com/auth/realms/gitmora`.
+Оставьте клиент Gitmora и его текущие привязки. Откройте настройки текущего
+realm через закрытый административный шлюз и создайте отдельный клиент для
+каждого приложения. Поля собраны в
+[примере клиентов](../deploy/identity/shared-clients.example.json).
+Замените домены на точные HTTPS-адреса кабинетов и регистрируйте по одному
+клиенту через Keycloak Admin Console или `kcadm create clients`. Keycloak
+сгенерирует секрет каждого клиента.
+
+| Приложение | Client ID | Точный путь возврата |
+| --- | --- | --- |
+| Gitmora | существующий | `/v1/auth/oidc/callback` |
+| Notemora | `notemora` | `/api/auth/keycloak/callback` |
+| UCaseLab | `ucaselab` | `/api/auth/keycloak/callback` |
+| Tasktopia | `tasktopia` | `/api/auth/keycloak/callback` |
+
+Передайте всем приложениям общий issuer и их собственные ID и секреты
+через серверные настройки. Notemora читает `REVIEW_KEYCLOAK_*`, UCaseLab
+и Tasktopia читают `KEYCLOAK_*`. В каждом кабинете первый вход через
+Keycloak запрашивает пароль существующего локального аккаунта. Gitmora
+использует свои [привязки администратора](identity.md#bind-identities-explicitly).
+В новом кабинете браузер переиспользует сессию Keycloak. Назначение ролей
+в каждом приложении выполняется по его текущим правилам.
+
+Проверяйте цепочку на тестовых копиях с отдельными клиентами и аккаунтом.
+Gitmora по-прежнему принимает персональные ключи для CLI, API и MCP.
+Для немедленного отключения участника завершите его локальные сессии и
+отзовите его ключи в соответствующих приложениях.
+
 ## Users and CLI
 
 [Registration policy](accounts.md) defaults to closed. To enable it, apply the same literal env value to the API and provider. Signup creates a new ordinary exact-subject account without project/operator authority. With signup closed, `gitmorad users create` prompts for a hidden password and creates the provider/local binding together. Assign project membership separately.

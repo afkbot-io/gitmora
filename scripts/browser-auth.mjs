@@ -10,7 +10,9 @@ export async function signOutAndWait(page) {
   );
   await page.getByRole("button", { name: "Выйти", exact: true }).click();
   assert.ok((await response).ok(), "Synthetic logout was not acknowledged");
-  await page.getByRole("link", { name: "Войти", exact: true }).waitFor();
+  await page
+    .getByRole("link", { name: /^Войти(?: через Keycloak)?$/ })
+    .waitFor();
 }
 
 /** Real signed local IdP enrollment for owned browser fixtures; never targets production accounts. */
@@ -50,7 +52,7 @@ export async function signInAs(page, fixture, token = fixture.admin) {
   });
   assert.ok(control.ok);
   await page.goto(fixture.url);
-  await page.getByRole("link", { name: "Войти", exact: true }).click();
+  await page.getByRole("link", { name: /^Войти(?: через Keycloak)?$/ }).click();
   await page.locator(".workspace").waitFor();
 }
 

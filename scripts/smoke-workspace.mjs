@@ -87,7 +87,9 @@ try {
   try {
     assert.equal(await page.locator(".sidebar").count(), 0);
     assert.equal(
-      await page.getByRole("link", { name: "Войти", exact: true }).count(),
+      await page
+        .getByRole("link", { name: /^Войти(?: через Keycloak)?$/ })
+        .count(),
       0,
     );
   } finally {

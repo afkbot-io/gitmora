@@ -21,8 +21,9 @@ type Store interface {
 	Register(context.Context, domain.Identity, string) (domain.Binding, error)
 	OpenSession(context.Context, domain.SessionSeed) (domain.Session, error)
 	ReauthenticateSession(context.Context, string, string, domain.Binding) (domain.Session, error)
-	Session(context.Context, string, string) (domain.Session, error)
-	Logout(context.Context, string, string) error
+	Session(context.Context, string, string, string) (domain.Session, error)
+	Logout(context.Context, string, string, string) error
+	PasswordCandidate(context.Context, string) (domain.PasswordCredential, error)
 	Bind(context.Context, access.Principal, string, domain.BindInput) (directory.Receipt, bool, error)
 	Bindings(context.Context, access.Principal, string, directory.Cursor) (directory.Page[domain.Binding], error)
 	ChangeBinding(context.Context, access.Principal, string, string, domain.BindingChange) (directory.Receipt, bool, error)
@@ -34,14 +35,15 @@ type Provider interface {
 	Exchange(context.Context, string, string, string) (domain.Identity, error)
 }
 type Service struct {
-	store    Store
-	provider Provider
-	config   domain.Config
-	now      func() time.Time
+	store          Store
+	provider       Provider
+	config         domain.Config
+	now            func() time.Time
+	passwordChecks chan struct{}
 }
 
 func NewService(store Store, provider Provider, config domain.Config, now func() time.Time) *Service {
-	return &Service{store, provider, config, now}
+	return &Service{store: store, provider: provider, config: config, now: now, passwordChecks: make(chan struct{}, 4)}
 }
 func (s *Service) Config() domain.Config { return s.config }
 
@@ -49,6 +51,9 @@ func (s *Service) Config() domain.Config { return s.config }
 func (s *Service) Start(ctx context.Context) (authorization, browser string, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
+	if s.provider == nil {
+		return "", "", domain.ErrProvider
+	}
 	state, e := domain.NewSecret(domain.StatePrefix)
 	if e != nil {
 		return "", "", e
@@ -146,6 +151,12 @@ func (s *Service) finish(ctx context.Context, state, browser, code, oldCookie st
 			}
 		}
 	}
+	return s.openSession(ctx, binding.UserID, oldCookie, time.Duration(s.config.SessionSeconds)*time.Second, domain.SessionSeed{
+		Username: identity.Username, Binding: binding, Configuration: s.config.Fingerprint(),
+	})
+}
+
+func (s *Service) openSession(ctx context.Context, userID, oldCookie string, lifetime time.Duration, seed domain.SessionSeed) (domain.Login, error) {
 	cookie, e := domain.NewSecret(domain.SessionPrefix)
 	if e != nil {
 		return domain.Login{}, e
@@ -158,15 +169,20 @@ func (s *Service) finish(ctx context.Context, state, browser, code, oldCookie st
 	if e != nil {
 		return domain.Login{}, e
 	}
-	issued, e := access.IssueCredential(binding.UserID, "Browser session", domain.InteractiveScopes(), s.now(), time.Duration(s.config.SessionSeconds)*time.Second)
+	issued, e := access.IssueCredential(userID, "Browser session", domain.InteractiveScopes(), s.now(), lifetime)
 	if e != nil {
 		return domain.Login{}, e
 	}
-	session, e := s.store.OpenSession(ctx, domain.SessionSeed{Username: identity.Username, ID: id, CookieHash: domain.SecretHash(domain.SessionPrefix, cookie), CSRFHash: domain.SecretHash(domain.CSRFPrefix, csrf), Configuration: s.config.Fingerprint(), Binding: binding, Credential: issued.Record, OldCookieHash: domain.SecretHash(domain.SessionPrefix, oldCookie)})
+	seed.ID = id
+	seed.CookieHash = domain.SecretHash(domain.SessionPrefix, cookie)
+	seed.CSRFHash = domain.SecretHash(domain.CSRFPrefix, csrf)
+	seed.Credential = issued.Record
+	seed.OldCookieHash = domain.SecretHash(domain.SessionPrefix, oldCookie)
+	session, e := s.store.OpenSession(ctx, seed)
 	if e != nil {
 		return domain.Login{}, e
 	}
-	if session.ID != id || session.Principal.TokenID != issued.Record.ID || session.Principal.UserID != binding.UserID {
+	if session.ID != id || session.Principal.TokenID != issued.Record.ID || session.Principal.UserID != userID || session.BindingID != seed.Binding.ID {
 		return domain.Login{}, domain.ErrLogin
 	}
 	return domain.Login{Session: session, Cookie: cookie, CSRF: csrf}, nil
@@ -176,14 +192,14 @@ func (s *Service) Authenticate(ctx context.Context, cookie string) (domain.Sessi
 	if hash == "" {
 		return domain.Session{}, access.ErrUnauthenticated
 	}
-	return s.store.Session(ctx, hash, s.config.Fingerprint())
+	return s.store.Session(ctx, hash, s.config.Fingerprint(), s.config.PasswordFingerprint())
 }
 func (s *Service) Logout(ctx context.Context, cookie string) error {
 	hash := domain.SecretHash(domain.SessionPrefix, cookie)
 	if hash == "" {
 		return access.ErrUnauthenticated
 	}
-	return s.store.Logout(ctx, hash, s.config.Fingerprint())
+	return s.store.Logout(ctx, hash, s.config.Fingerprint(), s.config.PasswordFingerprint())
 }
 func (s *Service) Bind(ctx context.Context, p access.Principal, i domain.BindInput) (directory.Receipt, bool, error) {
 	if e := i.Validate(); e != nil {

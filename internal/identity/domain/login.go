@@ -37,6 +37,7 @@ const (
 
 // Config contains only public operator settings; no provider token or client secret enters fingerprints.
 type Config struct {
+	PasswordEnabled     bool   `json:"-"`
 	RegistrationEnabled bool   `json:"registration_enabled,omitempty"`
 	Issuer              string `json:"issuer"`
 	ClientID            string `json:"client_id"`
@@ -199,6 +200,7 @@ type Session struct {
 	ExpiresAt time.Time
 }
 type SessionSeed struct {
+	PasswordVersion                         int64
 	Username                                string
 	ID, CookieHash, CSRFHash, Configuration string
 	Binding                                 Binding

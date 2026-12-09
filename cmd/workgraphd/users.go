@@ -23,13 +23,16 @@ import (
 )
 
 func usersCommand(parent context.Context, args []string, out io.Writer) error {
-	const usage = "Usage: gitmorad users create --directory <private identity directory> --username <login> --name <display name> [--installation <application state directory>] [--subject <existing provider UUID>]\nRequires database-owner configuration; password is entered twice without echo. No project/operator rights are granted."
+	const usage = "Usage: gitmorad users create --directory <private identity directory> --username <login> --name <display name> [--installation <application state directory>] [--subject <existing provider UUID>]\n       gitmorad users set-password --user-id <Gitmora user UUID> --username <login>\nRequires database-owner configuration; password is entered twice without echo. No project/operator rights are granted."
 	if len(args) == 0 || args[0] == "--help" {
 		_, e := fmt.Fprintln(out, usage)
 		return e
 	}
-	if args[0] == "bind-subject" {
+	switch args[0] {
+	case "bind-subject":
 		return bindUserCommand(parent, args[1:], out)
+	case "set-password":
+		return setUserPassword(parent, args[1:], out)
 	}
 	if args[0] != "create" {
 		return errors.New(usage)
@@ -80,7 +83,7 @@ func usersCommand(parent context.Context, args []string, out io.Writer) error {
 	}
 
 	if input.ID == "" {
-		input.Password, e = readUserPassword()
+		input.Password, e = readUserPassword(12)
 		if e != nil {
 			return e
 		}
@@ -134,7 +137,7 @@ func decodeUserBinding(raw []byte, subject, username string) (createdUserReceipt
 	return createdUserReceipt{bound.Status, bound.UserID, bound.Subject, username}, nil
 }
 
-func readUserPassword() ([]byte, error) {
+func readUserPassword(minCharacters int) ([]byte, error) {
 	fd := int(os.Stdin.Fd())
 	if !term.IsTerminal(fd) {
 		return nil, errors.New("a terminal is required for hidden password entry (use ssh -t)")
@@ -144,7 +147,7 @@ func readUserPassword() ([]byte, error) {
 		return nil, errors.New("terminal unavailable")
 	}
 	defer term.Restore(fd, state)
-	fmt.Fprint(os.Stderr, "Password (at least 12 characters): ")
+	fmt.Fprintf(os.Stderr, "Password (at least %d characters): ", minCharacters)
 	first, e := term.ReadPassword(fd)
 	fmt.Fprintln(os.Stderr)
 	if e != nil {

@@ -92,7 +92,7 @@ func TestRecoveryQuarantinesOldAuthorityAndExternalWritesWithoutErasingEvidence(
 			t.Fatal("restored key remains usable", e)
 		}
 	}
-	if _, e = identities.Session(ctx, identity.SecretHash(identity.SessionPrefix, cookie), cfg.Fingerprint()); e == nil {
+	if _, e = identities.Session(ctx, identity.SecretHash(identity.SessionPrefix, cookie), cfg.Fingerprint(), ""); e == nil {
 		t.Fatal("browser survived recovery")
 	}
 	if _, e = identities.Resolve(ctx, identity.Identity{Issuer: cfg.Issuer, Subject: "restore-owner"}); e == nil {

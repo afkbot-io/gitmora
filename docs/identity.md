@@ -1,8 +1,12 @@
-# OIDC and browser sessions
+# Browser sign-in and sessions
 
 The authentication backend supports a self-hosted OIDC provider using Authorization Code, S256 PKCE and nonce. It accepts an external identity only after signature/issuer/audience/expiry/issued-at/nonce/authorized-party checks. An existing exact local binding is required while registration is closed. When explicitly enabled, [registration](accounts.md) may create a new account for that verified issuer/subject, with no project/operator rights; email/profile/groups never select an existing account. Disabled/deleted bindings cannot re-register. Existing API/MCP keys continue to work independently. The [human workspace](web.md) implements account/binding administration, personal key lifecycle, safe login recovery and context inspection. The [native CLI flow](cli-auth.md) explicitly approves independent OIDC-bound roots held in Darwin Keychain/Linux Secret Service. Provider back-channel logout and external permission synchronization are not implemented.
 
-## Configure a local provider
+## Gitmora username and password
+
+[Set a password on an existing account](accounts.md#set-or-reset-a-gitmora-password). The same-origin JSON `POST /v1/auth/login` accepts `username` and `password` and returns the same cookie pair used by OIDC. It requires the configured Origin and rejects cross-site requests. Unknown or invalid credentials get a generic 401, including for disabled users. Rate limits apply across API replicas. Password sessions last eight hours and are bound to the current password version and password sign-in configuration. The password path has no provider dependency. Native CLI browser approval continues to use OIDC.
+
+## Configure an optional OIDC provider
 
 The [operator-owned Keycloak profile](identity-hosting.md) prepares a separate optimized provider/database and explicitly retires bootstrap authority. The shared-origin profile serves it under `/auth`, with scoped provider cookies and private administration. Actual optimized-provider gates are separate from the signed protocol fixture below.
 
@@ -23,7 +27,7 @@ The issuer must match discovery and signed `iss` exactly. The public URL is a ca
 
 Discovery happens on login, not API startup, and caches metadata briefly. A provider outage returns a stable login error while bearer API/capture and current local sessions remain usable. Transient failures never enable another provider/fallback. No access, ID or refresh token from the provider is stored; no userinfo call or cloud fallback occurs.
 
-API nodes sharing a database must use identical OIDC/public-origin/session policy settings. Policy changes/disable revoke existing browser grants, their delegated children and pending flows. Returning to an earlier configuration cannot revive them. Client-secret-only rotation preserves public identity policy. The ordinary synchronization/index worker does not activate or change browser policy.
+API nodes sharing a database must use identical OIDC/public-origin/session policy settings. OIDC policy changes or disablement revoke its browser grants, their delegated children and pending flows. Local password sessions have an independent policy. Returning to an earlier configuration cannot revive them. Client-secret-only rotation preserves public identity policy. The ordinary synchronization/index worker does not activate or change browser policy.
 
 ## Bind identities explicitly
 

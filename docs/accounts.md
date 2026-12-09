@@ -1,8 +1,20 @@
 # Gitmora accounts
 
-The web application, hosted password forms under `/auth/`, and CLI consent use one account. Project access remains local to Gitmora. A new account has no project membership or operator role; a user can explicitly create a project or be added to an existing one.
+Gitmora uses one local account and its existing project roles for both browser sign-in methods. With a public origin configured, the login page shows the Gitmora username and password form. A configured OIDC provider adds **Sign in with Keycloak**.
 
-## Registration policy
+## Set or reset a Gitmora password
+
+First create the user through installation administration or use the ID of an existing account. For an account already linked to Keycloak, use the same Gitmora user ID. In a terminal with the application database-owner configuration, run:
+
+```sh
+gitmorad users set-password --user-id <gitmora-user-uuid> --username engineer
+```
+
+On Docker, run `/gitmorad users set-password ...` using `docker compose exec api` from the selected installation with its usual Compose arguments. Keep interactive TTY input enabled. The command prompts twice without echo and accepts passphrases of 15 characters or longer, up to 1024 UTF-8 bytes. Running the command again sets a new password and revokes that account's previous password sessions and their delegated keys. Gitmora stores salted Argon2id hashes. Keycloak holds its own passwords, so set a separate Gitmora password for existing Keycloak users.
+
+Set `WORKGRAPH_PASSWORD_LOGIN_ENABLED=false` for installations that use Keycloak exclusively. To offer only the Gitmora form, configure `WORKGRAPH_PUBLIC_URL` and omit the API's OIDC settings and leave `WORKGRAPH_REGISTRATION_ENABLED=false`. Project memberships and operator grants are managed in Gitmora for both login methods.
+
+## Keycloak registration policy
 
 New installations default to closed registration. When the operator enables it, “Создать аккаунт” appears on the public page and creates an ordinary account. The user can then create a project or join an existing one.
 

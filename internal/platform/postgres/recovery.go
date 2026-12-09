@@ -155,6 +155,9 @@ func (s *RecoveryStore) Quarantine(ctx context.Context, input domain.Plan) (rece
 	if _, e = tx.Exec(ctx, `UPDATE identity_sessions SET revoked_at=COALESCE(revoked_at,now())`); e != nil {
 		return receipt, e
 	}
+	if _, e = tx.Exec(ctx, `DELETE FROM identity_passwords; DELETE FROM identity_password_attempts`); e != nil {
+		return receipt, e
+	}
 	for _, query := range []string{`DELETE FROM identity_login_flows`, `DELETE FROM identity_cli_enrollments`} {
 		n, err := change(query)
 		if err != nil {
@@ -162,7 +165,7 @@ func (s *RecoveryStore) Quarantine(ctx context.Context, input domain.Plan) (rece
 		}
 		receipt.Counts.Flows += n
 	}
-	if _, e = tx.Exec(ctx, `UPDATE identity_runtime SET configuration='',updated_at=now()WHERE id=1`); e != nil {
+	if _, e = tx.Exec(ctx, `UPDATE identity_runtime SET configuration='',password_configuration='',updated_at=now()WHERE id=1`); e != nil {
 		return receipt, e
 	}
 	if receipt.Counts.GitLabConnections, e = change(`UPDATE forge_connections SET enabled=false,blocked=true,generation=generation+1,lease_owner=NULL,lease_until=NULL,code_lease_owner=NULL,code_lease_until=NULL,code_blocked=true,last_error_code='recovery_quarantine',code_error='recovery_quarantine',updated_at=now()`); e != nil {

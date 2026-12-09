@@ -1,0 +1,56 @@
+[
+  {
+    "clientId": "notemora",
+    "protocol": "openid-connect",
+    "enabled": true,
+    "publicClient": false,
+    "clientAuthenticatorType": "client-secret",
+    "standardFlowEnabled": true,
+    "implicitFlowEnabled": false,
+    "directAccessGrantsEnabled": false,
+    "serviceAccountsEnabled": false,
+    "redirectUris": [
+      "https://notemora.example.com/api/auth/keycloak/callback"
+    ],
+    "attributes": {
+      "pkce.code.challenge.method": "S256",
+      "id.token.signed.response.alg": "RS256"
+    }
+  },
+  {
+    "clientId": "ucaselab",
+    "protocol": "openid-connect",
+    "enabled": true,
+    "publicClient": false,
+    "clientAuthenticatorType": "client-secret",
+    "standardFlowEnabled": true,
+    "implicitFlowEnabled": false,
+    "directAccessGrantsEnabled": false,
+    "serviceAccountsEnabled": false,
+    "redirectUris": [
+      "https://ucaselab.example.com/api/auth/keycloak/callback"
+    ],
+    "attributes": {
+      "pkce.code.challenge.method": "S256",
+      "id.token.signed.response.alg": "RS256"
+    }
+  },
+  {
+    "clientId": "tasktopia",
+    "protocol": "openid-connect",
+    "enabled": true,
+    "publicClient": false,
+    "clientAuthenticatorType": "client-secret",
+    "standardFlowEnabled": true,
+    "implicitFlowEnabled": false,
+    "directAccessGrantsEnabled": false,
+    "serviceAccountsEnabled": false,
+    "redirectUris": [
+      "https://tasktopia.example.com/api/auth/keycloak/callback"
+    ],
+    "attributes": {
+      "pkce.code.challenge.method": "S256",
+      "id.token.signed.response.alg": "RS256"
+    }
+  }
+]

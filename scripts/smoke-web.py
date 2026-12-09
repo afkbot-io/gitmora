@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import secrets
 from pathlib import Path
 import signal
 import socket
@@ -12,6 +13,7 @@ import subprocess
 import urllib.error
 import urllib.request
 import uuid
+from registration_fixture import run_password_command
 
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("api_smoke", ROOT / "scripts/smoke-api.py")
@@ -65,6 +67,13 @@ def main():
             session = "11111111-1111-4111-8111-111111111111"
         assert call("/v1/admin/users", dict(request_id=uid(), id=user, display_name="Инженер команды"))[0] == 201
         assert call(f'/v1/projects/{identity["project_id"]}/members/{user}', dict(request_id=uid(), expected_version=0, role="reader"), "PUT")[0] == 200
+        password_login = None
+        if not (args.history or args.search or args.serve):
+            username, password = "local.engineer", secrets.token_urlsafe(24)
+            receipt = run_password_command(ROOT, ["set-password", "--user-id", user, "--username", username],
+                                           environment, password)
+            assert receipt == dict(status="password_set", user_id=user, username=username)
+            password_login = dict(username=username, password=password)
         binding = uid()
         status, receipt = call("/v1/admin/identities", dict(request_id=uid(), id=binding, user_id=user, subject="subject-reader"))
         assert status == 201
@@ -162,6 +171,8 @@ def main():
                 scoped=api.command(["issue-token","--user-id",user,"--scopes","directory:read,capture:read,integration:read"],environment)
                 assert scoped.returncode==0
                 payload["read_token"]=json.loads(scoped.stdout)["token"]
+            if password_login:
+                payload["password_login"] = password_login
             script = "scripts/smoke-search.mjs" if args.search else "scripts/smoke-history.mjs" if args.history else "scripts/smoke-web.mjs"
             checked = subprocess.run(["node", script], input=json.dumps(payload), text=True, cwd=ROOT, timeout=600 if os.environ.get("GITMORA_UI_AUDIT") == "1" else 180)
             assert checked.returncode == 0, "Actual browser workflow failed"
