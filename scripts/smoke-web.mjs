@@ -1,5 +1,5 @@
 import { auditUI } from "./audit-ui.mjs";
-import { signInAs, clickUI } from "./browser-auth.mjs";
+import { signInAs, signOutAndWait, clickUI } from "./browser-auth.mjs";
 /** Regression exercise against real application processes; no mocked successful API responses. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -87,7 +87,37 @@ try {
     path: output + "/workgraph-login.png",
     fullPage: true,
   });
-  await page.getByRole("link", { name: "Войти" }).click();
+  if (fixture.password_login) {
+    await page
+      .getByLabel("Логин", { exact: true })
+      .fill(fixture.password_login.username);
+    await page
+      .getByLabel("Пароль", { exact: true })
+      .fill("incorrect fixture passphrase");
+    const submit = page.getByRole("button", { name: "Войти", exact: true });
+    await submit.click();
+    await visible(
+      page.getByText("Неверный логин или пароль.", { exact: true }),
+    );
+    await page
+      .getByLabel("Пароль", { exact: true })
+      .fill(fixture.password_login.password);
+    await submit.click();
+    await visible(page.locator(".workspace"));
+    const current = await page.request.get(fixture.url + "/v1/me");
+    assert.equal((await current.json()).user.id, fixture.user);
+    const projects = await page.request.get(fixture.url + "/v1/projects");
+    assert.ok(projects.ok());
+    const visibleProjects = (await projects.json()).items.map(({ id }) => id);
+    assert.ok(visibleProjects.includes(fixture.project));
+    assert.ok(!visibleProjects.includes(fixture.other_project));
+    await signOutAndWait(page);
+    assert.equal(
+      (await page.request.get(fixture.url + "/v1/me")).status(),
+      401,
+    );
+  }
+  await page.getByRole("link", { name: /^Войти(?: через Keycloak)?$/ }).click();
   await visible(page.getByRole("searchbox"));
   assert.equal(
     await page
@@ -239,7 +269,9 @@ try {
     page.getByRole("heading", { name: "История разработки под рукой." }),
   );
   await page.reload();
-  await visible(page.getByRole("link", { name: "Войти", exact: true }));
+  await visible(
+    page.getByRole("link", { name: /^Войти(?: через Keycloak)?$/ }),
+  );
   assert.equal(await page.locator("#token").count(), 0);
   assert.equal(
     await page.getByRole("searchbox").count(),
@@ -298,13 +330,15 @@ try {
   assert.deepEqual(storage.session, []);
   assert(!storage.url.includes(fixture.admin));
   await page.getByRole("button", { name: "Выйти", exact: true }).click();
-  await visible(page.getByRole("link", { name: "Войти", exact: true }));
+  await visible(
+    page.getByRole("link", { name: /^Войти(?: через Keycloak)?$/ }),
+  );
   const restored = await fetch(fixture.issuer + "/control", {
     method: "POST",
     body: JSON.stringify({ mode: "good", subject: "subject-reader" }),
   });
   assert.ok(restored.ok);
-  await page.getByRole("link", { name: "Войти", exact: true }).click();
+  await page.getByRole("link", { name: /^Войти(?: через Keycloak)?$/ }).click();
   await visible(page.getByRole("searchbox"));
   await search("refreshToken");
   await call(
@@ -335,7 +369,7 @@ try {
     "Unexpected enforced CSP violation",
   );
   console.log(
-    `Actual ${engine.name()}: signed OIDC, cookie/CSRF search, exact quotes, inert source HTML, revisions, repository view, mobile layout, durable logout, cookie-only authentication, project race and live revocation passed.`,
+    `Actual ${engine.name()}: local password login, signed OIDC, cookie/CSRF search, exact quotes, inert source HTML, revisions, repository view, mobile layout, durable logout, cookie-only authentication, project race and live revocation passed.`,
   );
 } finally {
   await context.close();

@@ -104,7 +104,7 @@ try {
   const denied = await fetch(fixture.url + "/v1/auth/register");
   assert.equal(denied.status, 403);
   await p.getByLabel("Язык", { exact: true }).selectOption("en");
-  await p.getByRole("link", { name: "Sign in", exact: true }).click();
+  await p.getByRole("link", { name: /^Sign in(?: with Keycloak)?$/ }).click();
   await p.locator("#username").waitFor();
   assert.equal(await p.locator("html").getAttribute("lang"), "en");
   await p

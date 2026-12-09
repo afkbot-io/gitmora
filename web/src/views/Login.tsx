@@ -1,3 +1,6 @@
+import { useState, type FormEvent } from "react";
+import { readableError } from "../domain/context.js";
+import { ApiError } from "../transport/api.js";
 import type { AuthConfig } from "../domain/context.js";
 import { loginLocalePath, t as translate } from "../domain/locale.js";
 import { LanguageSelect, useLocale } from "./LanguageSelect.js";
@@ -6,21 +9,50 @@ import { buttonStyles } from "./ui.js";
 import { AuthStory } from "./AuthStory.js";
 import { Icon } from "./Icon.js";
 
-/** Public presentation only. Passwords are handled by the shared hosted account flow. */
 export function Login({
   config,
   checking,
   error,
   retryLogout,
+  passwordLogin,
   loginHref,
 }: {
   config: AuthConfig;
   checking: boolean;
   error: string;
   retryLogout: (() => Promise<void>) | undefined;
+  passwordLogin: (username: string, password: string) => Promise<void>;
   loginHref?: string;
 }) {
   const locale = useLocale();
+  const localSignIn = config.password_enabled && !loginHref;
+  const [pending, setPending] = useState(false);
+  const [passwordError, setPasswordError] = useState("");
+
+  async function submitPassword(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending) return;
+    const form = event.currentTarget;
+    const data = new FormData(form);
+    const username = data.get("username");
+    const password = data.get("password");
+    if (typeof username !== "string" || typeof password !== "string") return;
+    setPending(true);
+    setPasswordError("");
+    try {
+      await passwordLogin(username, password);
+    } catch (e) {
+      setPasswordError(
+        e instanceof ApiError && e.status === 401
+          ? "Неверный логин или пароль."
+          : readableError(e),
+      );
+    } finally {
+      const field = form.elements.namedItem("password");
+      if (field instanceof HTMLInputElement) field.value = "";
+      setPending(false);
+    }
+  }
   return (
     <div className="landing auth-shell">
       <a
@@ -50,7 +82,7 @@ export function Login({
                 {translate("Не удалось завершить сессию.")} {translate(error)}
               </>
             ) : (
-              error
+              passwordError || error
             )}
           </ErrorNotice>
           {retryLogout ? (
@@ -64,15 +96,52 @@ export function Login({
             <p role="status" className="text-sm text-muted">
               {translate("Подключаемся…")}
             </p>
-          ) : config.enabled ? (
+          ) : config.enabled || localSignIn ? (
             <>
-              <a
-                className={`${buttonStyles.primary} action-link w-full`}
-                href={loginLocalePath(loginHref ?? "/v1/auth/login", locale)}
-              >
-                {translate("Войти")}
-              </a>
-              {config.registration_enabled ? (
+              {localSignIn && (
+                <form
+                  method="post"
+                  className="mb-3 grid gap-3"
+                  onSubmit={(event) => void submitPassword(event)}
+                >
+                  <label className="grid gap-1.5 text-sm font-semibold">
+                    {translate("Логин")}
+                    <input
+                      name="username"
+                      autoComplete="username"
+                      autoCapitalize="none"
+                      spellCheck={false}
+                      maxLength={81}
+                      required
+                    />
+                  </label>
+                  <label className="grid gap-1.5 text-sm font-semibold">
+                    {translate("Пароль")}
+                    <input
+                      name="password"
+                      type="password"
+                      autoComplete="current-password"
+                      required
+                    />
+                  </label>
+                  <button
+                    className={buttonStyles.primary}
+                    type="submit"
+                    disabled={pending}
+                  >
+                    {translate(pending ? "Входим…" : "Войти")}
+                  </button>
+                </form>
+              )}
+              {config.enabled && (
+                <a
+                  className={`${localSignIn ? buttonStyles.secondary : buttonStyles.primary} action-link w-full`}
+                  href={loginLocalePath(loginHref ?? "/v1/auth/login", locale)}
+                >
+                  {translate(localSignIn ? "Войти через Keycloak" : "Войти")}
+                </a>
+              )}
+              {config.registration_enabled && !loginHref ? (
                 <p className="text-sm mt-6 mb-0 text-center text-muted">
                   {translate("Впервые здесь?")}{" "}
                   <a href={loginLocalePath("/v1/auth/register", locale)}>

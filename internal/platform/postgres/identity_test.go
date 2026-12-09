@@ -65,7 +65,7 @@ func TestIdentityBindingIsExplicitImmutableAndDisablingClosesSessions(t *testing
 	if e != nil || session.Principal.UserID != reader {
 		t.Fatal(session, e)
 	}
-	got, e := store.Session(ctx, seed.CookieHash, cfg.Fingerprint())
+	got, e := store.Session(ctx, seed.CookieHash, cfg.Fingerprint(), "")
 	if e != nil || got.Principal.TokenID != record.Record.ID {
 		t.Fatal(got, e)
 	}
@@ -77,7 +77,7 @@ func TestIdentityBindingIsExplicitImmutableAndDisablingClosesSessions(t *testing
 	if _, _, e = store.ChangeBinding(ctx, p, cfg.Issuer, binding.ID, command); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = store.Session(ctx, seed.CookieHash, cfg.Fingerprint()); !errors.Is(e, access.ErrUnauthenticated) {
+	if _, e = store.Session(ctx, seed.CookieHash, cfg.Fingerprint(), ""); !errors.Is(e, access.ErrUnauthenticated) {
 		t.Fatal("disabled binding retained session", e)
 	}
 	list, e := store.Bindings(ctx, p, cfg.Issuer, directory.Cursor{})
@@ -91,7 +91,7 @@ func TestIdentityBindingIsExplicitImmutableAndDisablingClosesSessions(t *testing
 	if _, _, e = store.ChangeBinding(ctx, p, cfg.Issuer, binding.ID, command); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = store.Session(ctx, seed.CookieHash, cfg.Fingerprint()); !errors.Is(e, access.ErrUnauthenticated) {
+	if _, e = store.Session(ctx, seed.CookieHash, cfg.Fingerprint(), ""); !errors.Is(e, access.ErrUnauthenticated) {
 		t.Fatal("re-enable resurrected session", e)
 	}
 	if e = store.Activate(ctx, ""); e != nil {
@@ -100,7 +100,7 @@ func TestIdentityBindingIsExplicitImmutableAndDisablingClosesSessions(t *testing
 	if e = store.Activate(ctx, cfg.Fingerprint()); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = store.Session(ctx, seed.CookieHash, cfg.Fingerprint()); !errors.Is(e, access.ErrUnauthenticated) {
+	if _, e = store.Session(ctx, seed.CookieHash, cfg.Fingerprint(), ""); !errors.Is(e, access.ErrUnauthenticated) {
 		t.Fatal("configuration rollback resurrected session", e)
 	}
 }

@@ -10,9 +10,15 @@ from pathlib import Path
 
 
 def create_user(root: Path, directory: Path, environment: dict, username: str, password: str):
+    value = run_password_command(root, ['create', '--directory', str(directory), '--username', username,
+                                        '--name', 'CLI Engineer'], environment, password)
+    assert set(value) == {'status', 'user_id', 'subject', 'username'} and value['status'] == 'created'
+    return value
+
+
+def run_password_command(root: Path, arguments: list[str], environment: dict, password: str):
     master, slave = pty.openpty()
-    process = subprocess.Popen([str(root / 'bin/gitmorad'), 'users', 'create', '--directory', str(directory),
-                                '--username', username, '--name', 'CLI Engineer'], cwd=root, env=environment,
+    process = subprocess.Popen([str(root / 'bin/gitmorad'), 'users', *arguments], cwd=root, env=environment,
                                stdin=slave, stderr=slave, stdout=subprocess.PIPE)
     os.close(slave)
     transcript = b''
@@ -43,11 +49,9 @@ def create_user(root: Path, directory: Path, environment: dict, username: str, p
             diagnostic = transcript.decode(errors='replace').replace(password, '[redacted]') + '\n' + stdout.decode(errors='replace').replace(password, '[redacted]')
             target = root / 'build/registration-operator-debug.txt'
             target.write_text(diagnostic); target.chmod(0o600)
-        assert process.returncode == 0, 'Operator command failed with isolated provider; synthetic redacted diagnostic retained' 
+        assert process.returncode == 0, 'Operator password command failed; synthetic redacted diagnostic retained'
         assert sent == 2 and password.encode() not in transcript and password.encode() not in stdout, 'Password echo/leak'
-        value = json.loads(stdout)
-        assert set(value) == {'status', 'user_id', 'subject', 'username'} and value['status'] == 'created'
-        return value
+        return json.loads(stdout)
     finally:
         if process.poll() is None:
             process.kill(); process.wait(timeout=5)

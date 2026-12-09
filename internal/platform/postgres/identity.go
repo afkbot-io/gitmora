@@ -48,11 +48,11 @@ func (s *IdentityStore) ActivatePolicy(ctx context.Context, configuration string
 		}
 		return tx.Commit(ctx)
 	}
-	_, e = tx.Exec(ctx, `WITH RECURSIVE revoked(id)AS(SELECT id FROM api_tokens WHERE auth_kind='browser' OR id IN(SELECT token_id FROM identity_cli_grants) UNION SELECT t.id FROM api_tokens t JOIN revoked r ON t.parent_id=r.id)UPDATE api_tokens SET revoked_at=COALESCE(revoked_at,now())WHERE id IN(SELECT id FROM revoked)`)
+	_, e = tx.Exec(ctx, `WITH RECURSIVE revoked(id)AS(SELECT token_id FROM identity_sessions WHERE binding_id IS NOT NULL UNION SELECT token_id FROM identity_cli_grants UNION SELECT t.id FROM api_tokens t JOIN revoked r ON t.parent_id=r.id)UPDATE api_tokens SET revoked_at=COALESCE(revoked_at,now())WHERE id IN(SELECT id FROM revoked)`)
 	if e != nil {
 		return e
 	}
-	if _, e = tx.Exec(ctx, `UPDATE identity_sessions SET revoked_at=now()WHERE revoked_at IS NULL;DELETE FROM identity_login_flows;DELETE FROM identity_cli_enrollments`); e != nil {
+	if _, e = tx.Exec(ctx, `UPDATE identity_sessions SET revoked_at=now()WHERE binding_id IS NOT NULL AND revoked_at IS NULL;DELETE FROM identity_login_flows;DELETE FROM identity_cli_enrollments`); e != nil {
 		return e
 	}
 	if _, e = tx.Exec(ctx, `UPDATE identity_runtime SET configuration=$1,registration_enabled=$2,updated_at=now()WHERE id=1`, configuration, registration); e != nil {
@@ -294,7 +294,7 @@ func closeIdentityBinding(ctx context.Context, tx pgx.Tx, id string) error {
 // OpenSession checks the exact mapping edition/current deployment immediately before committing its credential.
 // Its returned expiry uses the database's stored precision, matching subsequent session reads.
 func (s *IdentityStore) OpenSession(ctx context.Context, seed domain.SessionSeed) (domain.Session, error) {
-	if !identifier.Valid(seed.ID) || len(seed.CookieHash) != 64 || len(seed.CSRFHash) != 64 || seed.Credential.UserID != seed.Binding.UserID || seed.Credential.CreatedAt.Before(time.Now().Add(-time.Minute)) || seed.Credential.ExpiresAt.After(time.Now().Add(8*time.Hour+time.Minute)) {
+	if !identifier.Valid(seed.ID) || len(seed.CookieHash) != 64 || len(seed.CSRFHash) != 64 || seed.Credential.CreatedAt.Before(time.Now().Add(-time.Minute)) || seed.Credential.ExpiresAt.After(time.Now().Add(8*time.Hour+time.Minute)) {
 		return domain.Session{}, domain.ErrInvalid
 	}
 	caps := domain.InteractiveScopes()
@@ -310,24 +310,11 @@ func (s *IdentityStore) OpenSession(ctx context.Context, seed domain.SessionSeed
 	if e = directoryLock(ctx, tx); e != nil {
 		return domain.Session{}, e
 	}
-	if e = identityConfiguration(ctx, tx, seed.Configuration); e != nil {
-		return domain.Session{}, e
-	}
-	b, e := scanIdentityBinding(tx.QueryRow(ctx, `SELECT `+identityBindingColumns+` FROM identity_bindings b JOIN users u ON u.id=b.user_id AND u.enabled AND u.deleted_at IS NULL WHERE b.id=$1 AND b.enabled FOR SHARE OF b,u`, seed.Binding.ID))
-	if errors.Is(e, pgx.ErrNoRows) {
-		return domain.Session{}, domain.ErrLogin
-	}
+	origin, e := verifySessionSeed(ctx, tx, seed)
 	if e != nil {
 		return domain.Session{}, e
 	}
-	if b != seed.Binding {
-		return domain.Session{}, domain.ErrLogin
-	}
-	if username, err := directory.Username(seed.Username); err == nil {
-		if _, e = tx.Exec(ctx, `INSERT INTO user_handles(user_id,username)VALUES($1,$2)ON CONFLICT DO NOTHING`, b.UserID, username); e != nil {
-			return domain.Session{}, e
-		}
-	}
+	userID := seed.Credential.UserID
 	if seed.OldCookieHash != "" {
 		var old domain.Session
 		e = tx.QueryRow(ctx, `SELECT id::text,user_id::text,token_id::text FROM identity_sessions WHERE cookie_hash=$1`, seed.OldCookieHash).Scan(&old.ID, &old.Principal.UserID, &old.Principal.TokenID)
@@ -343,7 +330,7 @@ func (s *IdentityStore) OpenSession(ctx context.Context, seed domain.SessionSeed
 		}
 	}
 	// A fresh verified login can evict the oldest browser grants instead of accumulating unbounded live sessions.
-	rows, e := tx.Query(ctx, `SELECT s.id::text,s.token_id::text FROM identity_sessions s JOIN api_tokens t ON t.id=s.token_id WHERE s.user_id=$1 AND s.revoked_at IS NULL AND s.expires_at>now() AND t.revoked_at IS NULL ORDER BY s.created_at DESC,s.id DESC OFFSET 9`, b.UserID)
+	rows, e := tx.Query(ctx, `SELECT s.id::text,s.token_id::text FROM identity_sessions s JOIN api_tokens t ON t.id=s.token_id WHERE s.user_id=$1 AND s.revoked_at IS NULL AND s.expires_at>now() AND t.revoked_at IS NULL ORDER BY s.created_at DESC,s.id DESC OFFSET 9`, userID)
 	if e != nil {
 		return domain.Session{}, e
 	}
@@ -363,7 +350,7 @@ func (s *IdentityStore) OpenSession(ctx context.Context, seed domain.SessionSeed
 		return domain.Session{}, e
 	}
 	for _, v := range old {
-		if e = revokeCredentialTree(ctx, tx, b.UserID, v.token); e != nil {
+		if e = revokeCredentialTree(ctx, tx, userID, v.token); e != nil {
 			return domain.Session{}, e
 		}
 		if _, e = tx.Exec(ctx, `UPDATE identity_sessions SET revoked_at=now()WHERE id=$1`, v.id); e != nil {
@@ -377,7 +364,7 @@ func (s *IdentityStore) OpenSession(ctx context.Context, seed domain.SessionSeed
 		return domain.Session{}, e
 	}
 	var expires time.Time
-	e = tx.QueryRow(ctx, `INSERT INTO identity_sessions(id,user_id,binding_id,binding_version,token_id,cookie_hash,csrf_hash,configuration,expires_at)VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING expires_at`, seed.ID, b.UserID, b.ID, b.Version, seed.Credential.ID, seed.CookieHash, seed.CSRFHash, seed.Configuration, seed.Credential.ExpiresAt).Scan(&expires)
+	e = tx.QueryRow(ctx, `INSERT INTO identity_sessions(id,user_id,binding_id,binding_version,token_id,cookie_hash,csrf_hash,configuration,expires_at,password_version)VALUES($1,$2,NULLIF($3,'')::uuid,NULLIF($4::bigint,0),$5,$6,$7,$8,$9,NULLIF($10::bigint,0)) RETURNING expires_at`, seed.ID, userID, seed.Binding.ID, seed.Binding.Version, seed.Credential.ID, seed.CookieHash, seed.CSRFHash, seed.Configuration, seed.Credential.ExpiresAt, seed.PasswordVersion).Scan(&expires)
 	if e != nil {
 		return domain.Session{}, e
 	}
@@ -385,23 +372,62 @@ func (s *IdentityStore) OpenSession(ctx context.Context, seed domain.SessionSeed
 	if e != nil {
 		return domain.Session{}, e
 	}
-	r := directory.Receipt{RequestID: request, Action: "browser_login", Kind: "session", EntityID: seed.ID, ActorID: b.UserID}
+	r := directory.Receipt{RequestID: request, Action: "browser_login", Kind: "session", EntityID: seed.ID, ActorID: userID}
 	r.Version, e = directoryNextVersion(ctx, tx)
 	if e != nil {
 		return domain.Session{}, e
 	}
-	if _, e = directorySaveReceipt(ctx, tx, r, seed.Credential.ID, "oidc", directoryFingerprint([]byte("login:"+seed.ID))); e != nil {
+	if _, e = directorySaveReceipt(ctx, tx, r, seed.Credential.ID, origin, directoryFingerprint([]byte("login:"+seed.ID))); e != nil {
 		return domain.Session{}, e
 	}
-	session := domain.Session{ID: seed.ID, BindingID: b.ID, Principal: access.Principal{UserID: b.UserID, TokenID: seed.Credential.ID, Scopes: seed.Credential.Scopes}, CSRFHash: seed.CSRFHash, ExpiresAt: expires}
+	session := domain.Session{ID: seed.ID, BindingID: seed.Binding.ID, Principal: access.Principal{UserID: userID, TokenID: seed.Credential.ID, Scopes: seed.Credential.Scopes}, CSRFHash: seed.CSRFHash, ExpiresAt: expires}
 	return session, tx.Commit(ctx)
 }
 
+func verifySessionSeed(ctx context.Context, tx pgx.Tx, seed domain.SessionSeed) (string, error) {
+	if seed.PasswordVersion > 0 {
+		var current string
+		err := tx.QueryRow(ctx, `SELECT r.password_configuration FROM identity_runtime r
+ JOIN identity_passwords p ON p.user_id=$1 AND p.version=$2
+ JOIN users u ON u.id=p.user_id AND u.enabled AND u.deleted_at IS NULL
+ WHERE r.id=1 FOR SHARE OF r,p,u`, seed.Credential.UserID, seed.PasswordVersion).Scan(&current)
+		if errors.Is(err, pgx.ErrNoRows) || err == nil && (current == "" || current != seed.Configuration) {
+			return "", domain.ErrLogin
+		}
+		return "password", err
+	}
+	if err := identityConfiguration(ctx, tx, seed.Configuration); err != nil {
+		return "", err
+	}
+	b, err := scanIdentityBinding(tx.QueryRow(ctx, `SELECT `+identityBindingColumns+` FROM identity_bindings b JOIN users u ON u.id=b.user_id AND u.enabled AND u.deleted_at IS NULL WHERE b.id=$1 AND b.enabled FOR SHARE OF b,u`, seed.Binding.ID))
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && (b != seed.Binding || b.UserID != seed.Credential.UserID) {
+		return "", domain.ErrLogin
+	}
+	if err != nil {
+		return "", err
+	}
+	if username, err := directory.Username(seed.Username); err == nil {
+		if _, err = tx.Exec(ctx, `INSERT INTO user_handles(user_id,username)VALUES($1,$2)ON CONFLICT DO NOTHING`, b.UserID, username); err != nil {
+			return "", err
+		}
+	}
+	return "oidc", nil
+}
+
 // Session is checked on every cookie request; no cache can outlive local disable/revocation or configuration changes.
-func (s *IdentityStore) Session(ctx context.Context, cookie, configuration string) (domain.Session, error) {
+func (s *IdentityStore) Session(ctx context.Context, cookie, configuration, passwordConfiguration string) (domain.Session, error) {
 	var out domain.Session
 	var caps []string
-	e := s.pool.QueryRow(ctx, `SELECT s.id::text,s.binding_id::text,s.user_id::text,s.token_id::text,t.scopes,s.csrf_hash,s.expires_at FROM identity_sessions s JOIN identity_runtime r ON r.id=1 AND r.configuration=s.configuration JOIN api_tokens t ON t.id=s.token_id AND t.user_id=s.user_id AND t.auth_kind='browser' AND t.revoked_at IS NULL AND t.expires_at>now() JOIN identity_bindings b ON b.id=s.binding_id AND b.user_id=s.user_id AND b.enabled AND b.version=s.binding_version JOIN users u ON u.id=s.user_id AND u.enabled AND u.deleted_at IS NULL WHERE s.cookie_hash=$1 AND s.configuration=$2 AND s.revoked_at IS NULL AND s.expires_at>now()`, cookie, configuration).Scan(&out.ID, &out.BindingID, &out.Principal.UserID, &out.Principal.TokenID, &caps, &out.CSRFHash, &out.ExpiresAt)
+	e := s.pool.QueryRow(ctx, `SELECT s.id::text,COALESCE(s.binding_id::text,''),s.user_id::text,s.token_id::text,t.scopes,s.csrf_hash,s.expires_at
+ FROM identity_sessions s JOIN identity_runtime r ON r.id=1
+ JOIN api_tokens t ON t.id=s.token_id AND t.user_id=s.user_id AND t.auth_kind='browser' AND t.revoked_at IS NULL AND t.expires_at>now()
+ JOIN users u ON u.id=s.user_id AND u.enabled AND u.deleted_at IS NULL
+ LEFT JOIN identity_bindings b ON b.id=s.binding_id AND b.user_id=s.user_id AND b.enabled AND b.version=s.binding_version
+ LEFT JOIN identity_passwords p ON p.user_id=s.user_id AND p.version=s.password_version
+ WHERE s.cookie_hash=$1 AND s.revoked_at IS NULL AND s.expires_at>now() AND (
+  (b.id IS NOT NULL AND s.configuration=$2 AND r.configuration=$2)
+  OR (p.user_id IS NOT NULL AND s.configuration=$3 AND r.password_configuration=$3)
+ )`, cookie, configuration, passwordConfiguration).Scan(&out.ID, &out.BindingID, &out.Principal.UserID, &out.Principal.TokenID, &caps, &out.CSRFHash, &out.ExpiresAt)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return out, access.ErrUnauthenticated
 	}
@@ -413,7 +439,7 @@ func (s *IdentityStore) Session(ctx context.Context, cookie, configuration strin
 	}
 	return out, nil
 }
-func (s *IdentityStore) Logout(ctx context.Context, cookie, configuration string) error {
+func (s *IdentityStore) Logout(ctx context.Context, cookie, configuration, passwordConfiguration string) error {
 	tx, e := s.pool.Begin(ctx)
 	if e != nil {
 		return e
@@ -423,7 +449,7 @@ func (s *IdentityStore) Logout(ctx context.Context, cookie, configuration string
 		return e
 	}
 	var id, user, token string
-	e = tx.QueryRow(ctx, `SELECT id::text,user_id::text,token_id::text FROM identity_sessions WHERE cookie_hash=$1 AND configuration=$2 FOR UPDATE`, cookie, configuration).Scan(&id, &user, &token)
+	e = tx.QueryRow(ctx, `SELECT id::text,user_id::text,token_id::text FROM identity_sessions WHERE cookie_hash=$1 AND ((binding_id IS NOT NULL AND configuration=$2) OR (password_version IS NOT NULL AND configuration=$3)) FOR UPDATE`, cookie, configuration, passwordConfiguration).Scan(&id, &user, &token)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return access.ErrUnauthenticated
 	}

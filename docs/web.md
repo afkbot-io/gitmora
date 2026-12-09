@@ -4,7 +4,7 @@ Gitmora uses React, TypeScript and Tailwind CSS. The authenticated application f
 
 ## First use and authorization
 
-The public root presents the product and links to sign-in and, when enabled, registration. Hosted account forms use the same origin and visual system. OIDC is the internal authentication protocol; users do not configure provider bindings or paste personal keys to sign in. `WORKGRAPH_REGISTRATION_ENABLED` controls signup. With signup closed, an operator [creates accounts with the CLI](accounts.md).
+The public root displays the Gitmora username and password form when enabled and offers Keycloak sign-in when a provider is configured. Both use the same Gitmora account and project roles. `WORKGRAPH_REGISTRATION_ENABLED` controls Keycloak signup. An operator can [assign or reset a local password](accounts.md) for an existing account.
 
 A registered user can create a project and becomes its administrator. Registration grants no existing project membership or installation-operator authority. Project administrators add an already registered colleague by exact local nickname or UUID and assign reader, writer or administrator. Nicknames are edited in personal settings; UUIDs remain stable. There is no global user browser or partial-name directory search. The server verifies current roles, enabled accounts and credential scopes on every operation and protects the last enabled administrator.
 

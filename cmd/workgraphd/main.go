@@ -268,6 +268,8 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 		var cliEnrollment httpapi.CLIEnrollmentService
 		if identities != nil {
 			identityPort = identities
+		}
+		if identities != nil && identities.Config().Issuer != "" {
 			cliEnrollment = identityapp.NewCLIService(postgres.NewIdentityStore(pool), identities.Config())
 		}
 		githubClient, err := configuredGitHub()
@@ -302,49 +304,80 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 	}
 }
 
-// identityService configures a lazy local provider; bearer capture never waits for provider discovery.
+// identityService activates each browser sign-in policy independently.
 func identityService(ctx context.Context, pool *pgxpool.Pool) (*identityapp.Service, error) {
 	registration, err := runtimeconfig.RegistrationEnabled()
 	if err != nil {
 		return nil, err
 	}
-	store := postgres.NewIdentityStore(pool)
 	clientSecret, err := runtimeconfig.Secret(runtimeconfig.OIDCClientSecret)
 	if err != nil {
 		return nil, err
 	}
-	issuer, client, secret := os.Getenv("WORKGRAPH_OIDC_ISSUER"), os.Getenv("WORKGRAPH_OIDC_CLIENT_ID"), clientSecret.Reveal()
-	if issuer == "" && client == "" && secret == "" {
-		if registration || os.Getenv("WORKGRAPH_OIDC_AUTH_STYLE") != "" || os.Getenv("WORKGRAPH_OIDC_SESSION_SECONDS") != "" {
+	config := identitydomain.Config{
+		PublicURL:           os.Getenv("WORKGRAPH_PUBLIC_URL"),
+		RegistrationEnabled: registration,
+		Issuer:              os.Getenv("WORKGRAPH_OIDC_ISSUER"),
+		ClientID:            os.Getenv("WORKGRAPH_OIDC_CLIENT_ID"),
+		AuthStyle:           os.Getenv("WORKGRAPH_OIDC_AUTH_STYLE"),
+	}
+	switch os.Getenv("WORKGRAPH_PASSWORD_LOGIN_ENABLED") {
+	case "":
+		config.PasswordEnabled = config.PublicURL != ""
+	case "true":
+		config.PasswordEnabled = true
+	case "false":
+	default:
+		return nil, errors.New("invalid password login setting")
+	}
+	if config.PasswordEnabled {
+		public, err := identitydomain.URL(config.PublicURL)
+		if err != nil || public.Path != "" && public.Path != "/" {
+			return nil, errors.New("password login requires a valid WORKGRAPH_PUBLIC_URL origin")
+		}
+		config.PublicURL = identitydomain.Origin(public)
+	}
+
+	var provider identityapp.Provider
+	oidcConfiguration := ""
+	secret := clientSecret.Reveal()
+	sessionSeconds := os.Getenv("WORKGRAPH_OIDC_SESSION_SECONDS")
+	if config.Issuer == "" && config.ClientID == "" && secret == "" {
+		if registration || config.AuthStyle != "" || sessionSeconds != "" {
 			return nil, errors.New("OIDC issuer/client configuration is required")
 		}
-		if err := store.Activate(ctx, ""); err != nil {
-			return nil, err
+	} else {
+		if config.AuthStyle == "" {
+			config.AuthStyle = "basic"
 		}
-		return nil, nil
-	}
-	style := os.Getenv("WORKGRAPH_OIDC_AUTH_STYLE")
-	if style == "" {
-		style = "basic"
-	}
-	seconds := 28800
-	if value := os.Getenv("WORKGRAPH_OIDC_SESSION_SECONDS"); value != "" {
-		n, err := strconv.Atoi(value)
+		config.SessionSeconds = 28800
+		if sessionSeconds != "" {
+			config.SessionSeconds, err = strconv.Atoi(sessionSeconds)
+			if err != nil {
+				return nil, errors.New("invalid OIDC session duration")
+			}
+		}
+		config.Policy = identitydomain.Policy
+		config, err = identitydomain.NormalizeConfig(config)
 		if err != nil {
-			return nil, errors.New("invalid OIDC session duration")
+			return nil, errors.New("invalid OIDC/public origin configuration")
 		}
-		seconds = n
+		provider, err = identityoidc.New(config, secret)
+		if err != nil {
+			return nil, errors.New("invalid local OIDC client configuration")
+		}
+		oidcConfiguration = config.Fingerprint()
 	}
-	config, err := identitydomain.NormalizeConfig(identitydomain.Config{RegistrationEnabled: registration, Issuer: issuer, ClientID: client, PublicURL: os.Getenv("WORKGRAPH_PUBLIC_URL"), AuthStyle: style, SessionSeconds: seconds, Policy: identitydomain.Policy})
-	if err != nil {
-		return nil, errors.New("invalid OIDC/public origin configuration")
-	}
-	provider, err := identityoidc.New(config, secret)
-	if err != nil {
-		return nil, errors.New("invalid local OIDC client configuration")
-	}
-	if err = store.ActivatePolicy(ctx, config.Fingerprint(), registration); err != nil {
+
+	store := postgres.NewIdentityStore(pool)
+	if err = store.ActivatePolicy(ctx, oidcConfiguration, registration); err != nil {
 		return nil, err
+	}
+	if err = store.ActivatePassword(ctx, config.PasswordFingerprint()); err != nil {
+		return nil, err
+	}
+	if provider == nil && !config.PasswordEnabled {
+		return nil, nil
 	}
 	return identityapp.NewService(store, provider, config, time.Now), nil
 }

@@ -19,6 +19,7 @@ import (
 type IdentityService interface {
 	Config() domain.Config
 	Start(context.Context) (string, string, error)
+	PasswordLogin(context.Context, string, []byte, string) (domain.Login, error)
 	StartRegistration(context.Context) (string, string, error)
 	Finish(context.Context, string, string, string, string) (domain.Login, error)
 	FinishCLI(context.Context, string, string, string, string) (domain.Login, error)
@@ -75,11 +76,9 @@ func identityCookies(c Config, next http.Handler) http.Handler {
 			return
 		}
 		if r.Method != "GET" && r.Method != "HEAD" && r.Method != "OPTIONS" {
-			origins := r.Header.Values("Origin")
 			headers := r.Header.Values("X-Workgraph-CSRF")
 			csrf, e := identityCookie(r, csrfName)
-			site := r.Header.Values("Sec-Fetch-Site")
-			if len(origins) != 1 || origins[0] != config.PublicURL || len(headers) != 1 || e != nil || len(site) > 1 || len(site) == 1 && site[0] != "same-origin" || domain.SecretHash(domain.CSRFPrefix, headers[0]) == "" || subtle.ConstantTimeCompare([]byte(headers[0]), []byte(csrf)) != 1 || subtle.ConstantTimeCompare([]byte(domain.SecretHash(domain.CSRFPrefix, headers[0])), []byte(session.CSRFHash)) != 1 {
+			if !sameIdentityOrigin(r, config.PublicURL) || len(headers) != 1 || e != nil || domain.SecretHash(domain.CSRFPrefix, headers[0]) == "" || subtle.ConstantTimeCompare([]byte(headers[0]), []byte(csrf)) != 1 || subtle.ConstantTimeCompare([]byte(domain.SecretHash(domain.CSRFPrefix, headers[0])), []byte(session.CSRFHash)) != 1 {
 				writeError(w, 403, "csrf_rejected", "A same-origin session CSRF proof is required")
 				return
 			}
@@ -88,7 +87,14 @@ func identityCookies(c Config, next http.Handler) http.Handler {
 	})
 }
 
+func sameIdentityOrigin(r *http.Request, publicURL string) bool {
+	origins := r.Header.Values("Origin")
+	site := r.Header.Values("Sec-Fetch-Site")
+	return len(origins) == 1 && origins[0] == publicURL && (len(site) == 0 || len(site) == 1 && site[0] == "same-origin")
+}
+
 func registerIdentity(mux *http.ServeMux, c Config) {
+	mux.HandleFunc("POST /v1/auth/login", passwordLogin(c))
 	mux.HandleFunc("GET /v1/auth/config", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery != "" {
 			identityError(w, domain.ErrInvalid)
@@ -98,11 +104,18 @@ func registerIdentity(mux *http.ServeMux, c Config) {
 			writeJSON(w, 200, map[string]bool{"enabled": false})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"enabled": true, "issuer": c.Identity.Config().Issuer, "login_path": "/v1/auth/login", "registration_enabled": c.Identity.Config().RegistrationEnabled})
+		config := c.Identity.Config()
+		info := map[string]any{"enabled": config.Issuer != "", "password_enabled": config.PasswordEnabled}
+		if config.Issuer != "" {
+			info["issuer"] = config.Issuer
+			info["login_path"] = "/v1/auth/login"
+			info["registration_enabled"] = config.RegistrationEnabled
+		}
+		writeJSON(w, 200, info)
 	})
-	available := func(next http.HandlerFunc) http.HandlerFunc {
+	available := func(oidc bool, next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
-			if c.Identity == nil {
+			if c.Identity == nil || oidc && c.Identity.Config().Issuer == "" {
 				if loginRecovery(c, w, r, domain.ErrProvider) {
 					return
 				}
@@ -112,7 +125,7 @@ func registerIdentity(mux *http.ServeMux, c Config) {
 			next(w, r)
 		}
 	}
-	mux.HandleFunc("GET /v1/auth/login", available(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v1/auth/login", available(true, func(w http.ResponseWriter, r *http.Request) {
 		locale, e := browserLoginLocale(r, false)
 		if e != nil {
 			loginError(c, w, r, e)
@@ -133,7 +146,7 @@ func registerIdentity(mux *http.ServeMux, c Config) {
 		identitySetCookie(w, config, flow, browser, true, 600)
 		http.Redirect(w, r, authorization, http.StatusSeeOther)
 	}))
-	mux.HandleFunc("GET /v1/auth/register", available(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v1/auth/register", available(true, func(w http.ResponseWriter, r *http.Request) {
 		locale, e := browserLoginLocale(r, false)
 		if e != nil {
 			loginError(c, w, r, e)
@@ -159,10 +172,10 @@ func registerIdentity(mux *http.ServeMux, c Config) {
 		http.Redirect(w, r, authorization, http.StatusSeeOther)
 	}))
 
-	mux.HandleFunc("GET /v1/auth/oidc/callback", available(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v1/auth/oidc/callback", available(true, func(w http.ResponseWriter, r *http.Request) {
 		config := c.Identity.Config()
 		continuation := cliContinuation(w, r, c)
-		sessionName, csrfName, flowName := config.CookieNames()
+		sessionName, _, flowName := config.CookieNames()
 		identitySetCookie(w, config, flowName, "", true, -1)
 		if len(r.URL.RawQuery) > 8192 {
 			loginError(c, w, r, domain.ErrInvalid)
@@ -210,14 +223,9 @@ func registerIdentity(mux *http.ServeMux, c Config) {
 			loginError(c, w, r, e)
 			return
 		}
-		age := int(time.Until(login.Session.ExpiresAt).Seconds())
-		if age < 1 {
+		if !identityLoginCookies(w, config, login) {
 			loginError(c, w, r, domain.ErrLogin)
 			return
-		}
-		if !login.ReusedSession {
-			identitySetCookie(w, config, sessionName, login.Cookie, true, age)
-			identitySetCookie(w, config, csrfName, login.CSRF, false, age)
 		}
 		target := config.PublicURL + "/"
 		if continuation != "" {
@@ -225,7 +233,7 @@ func registerIdentity(mux *http.ServeMux, c Config) {
 		}
 		http.Redirect(w, r, target, http.StatusSeeOther)
 	}))
-	mux.HandleFunc("GET /v1/auth/session", available(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /v1/auth/session", available(false, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery != "" {
 			identityError(w, domain.ErrInvalid)
 			return
@@ -241,7 +249,7 @@ func registerIdentity(mux *http.ServeMux, c Config) {
 			ExpiresAt time.Time `json:"expires_at"`
 		}{session.ID, session.Principal.UserID, session.ExpiresAt})
 	}))
-	mux.HandleFunc("POST /v1/auth/logout", available(func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /v1/auth/logout", available(false, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery != "" {
 			identityError(w, domain.ErrInvalid)
 			return
@@ -264,7 +272,7 @@ func registerIdentity(mux *http.ServeMux, c Config) {
 		writeJSON(w, 200, map[string]bool{"logged_out": true})
 	}))
 	mux.HandleFunc("GET /v1/admin/identities", authenticated(c.Authenticator, func(w http.ResponseWriter, r *http.Request, p access.Principal) {
-		if c.Identity == nil {
+		if c.Identity == nil || c.Identity.Config().Issuer == "" {
 			writeError(w, 503, "identity_unavailable", "OIDC is not configured")
 			return
 		}
@@ -281,7 +289,7 @@ func registerIdentity(mux *http.ServeMux, c Config) {
 		writeJSON(w, 200, result)
 	}))
 	mux.HandleFunc("POST /v1/admin/identities", authenticated(c.Authenticator, func(w http.ResponseWriter, r *http.Request, p access.Principal) {
-		if c.Identity == nil {
+		if c.Identity == nil || c.Identity.Config().Issuer == "" {
 			writeError(w, 503, "identity_unavailable", "OIDC is not configured")
 			return
 		}
@@ -310,7 +318,7 @@ func registerIdentity(mux *http.ServeMux, c Config) {
 		writeJSON(w, status, result)
 	}))
 	mux.HandleFunc("PUT /v1/admin/identities/{binding}", authenticated(c.Authenticator, func(w http.ResponseWriter, r *http.Request, p access.Principal) {
-		if c.Identity == nil {
+		if c.Identity == nil || c.Identity.Config().Issuer == "" {
 			writeError(w, 503, "identity_unavailable", "OIDC is not configured")
 			return
 		}
@@ -334,6 +342,19 @@ func registerIdentity(mux *http.ServeMux, c Config) {
 		}
 		writeJSON(w, 200, result)
 	}))
+}
+
+func identityLoginCookies(w http.ResponseWriter, config domain.Config, login domain.Login) bool {
+	age := int(time.Until(login.Session.ExpiresAt).Seconds())
+	if age < 1 {
+		return false
+	}
+	if !login.ReusedSession {
+		session, csrf, _ := config.CookieNames()
+		identitySetCookie(w, config, session, login.Cookie, true, age)
+		identitySetCookie(w, config, csrf, login.CSRF, false, age)
+	}
+	return true
 }
 
 func identityError(w http.ResponseWriter, e error) {

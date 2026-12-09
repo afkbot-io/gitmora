@@ -66,6 +66,10 @@ func registerCLIEnrollment(mux *http.ServeMux, c Config) {
 					unauthenticated(w)
 					return
 				}
+				if session.BindingID == "" {
+					cliError(w, domain.ErrFreshLogin)
+					return
+				}
 			}
 			next(w, r, session)
 		}
