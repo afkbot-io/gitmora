@@ -70,7 +70,7 @@ export function Login({
                 className={`${buttonStyles.primary} action-link w-full`}
                 href={loginLocalePath(loginHref ?? "/v1/auth/login", locale)}
               >
-                {translate("Войти")}
+                {translate("Войти через организацию")}
               </a>
               {config.registration_enabled ? (
                 <p className="text-sm mt-6 mb-0 text-center text-muted">
