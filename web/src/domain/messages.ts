@@ -68,7 +68,7 @@ export const english: Readonly<Record<string, string>> = {
     "The version or operation ID changed. Refresh the data before editing.",
   "Версия интеграции": "Integration version",
   "Включите запись сессий в CLI": "Enable session recording in the CLI",
-  "Войти через организацию": "Sign in with your organization",
+  Войти: "Sign in",
   "Войти через организацию заново": "Sign in again",
   "Впервые здесь?": "New here?",
   "Время неизвестно": "Unknown time",
