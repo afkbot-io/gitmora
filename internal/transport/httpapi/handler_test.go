@@ -109,7 +109,7 @@ func TestErrorMappingNeverLeaksInfrastructureDetails(t *testing.T) {
 	for _, tc := range []struct {
 		err    error
 		status int
-	}{{access.ErrDenied, 403}, {application.ErrNotFound, 404}, {application.ErrConflict, 409}, {domain.ErrInvalid, 422}, {errors.New("postgres://private-secret"), 500}} {
+	}{{access.ErrDenied, 403}, {application.ErrNotFound, 404}, {application.ErrConflict, 409}, {application.ErrRetired, 409}, {domain.ErrInvalid, 422}, {errors.New("postgres://private-secret"), 500}} {
 		c := &capture{err: tc.err}
 		bytes, _ := json.Marshal(input())
 		w := request(handler(c, auth{scopes: []access.Permission{access.WriteCapture}}), "POST", "/v1/captures", string(bytes), "test-secret")

@@ -114,24 +114,19 @@ const commitCandidates = `, commit_sources AS MATERIALIZED (
  AND CASE WHEN d.part ~ '^messages/[0-9]{1,4}$' THEN substring(d.part FROM 10)::integer>=message_range.start_message AND substring(d.part FROM 10)::integer<message_range.end_message ELSE false END)
  )`
 
-// GIN selects candidate identities before authorization and ranking. No source text is
-// loaded until the final page. One best chunk per source part keeps long records from
-// occupying a result page; exact-ID expansion still addresses every original chunk.
-// Bitmap OR keeps each matching row once without sorting a UNION of duplicate IDs.
-// A single lexeme has no inter-word proximity to evaluate, so its rank uses frequency.
+// Match chunks through the two GIN indexes, then rank only authorized rows. Select one
+// chunk per source part and load source text only for the final bounded page.
 func retrievalQuery(mode string, commitScoped bool) string {
 	return retrievalStatement(mode, commitScoped, false)
 }
 
 func retrievalStatement(mode string, commitScoped, candidatesOnly bool) string {
 	semantic := mode == "semantic"
+	lexical := mode == "lexical"
 	candidates := ""
 	vectorScores := ""
 	chunks := "retrieval_chunks d"
-	if mode == "lexical" {
-		candidates = ", matched AS MATERIALIZED (SELECT id FROM retrieval_chunks WHERE lexical@@(SELECT query FROM terms) OR (part_lexical IS NOT NULL AND part_lexical@@(SELECT query FROM terms)))"
-		chunks = "matched candidates JOIN retrieval_chunks d ON d.id=candidates.id"
-	} else if mode == "path" {
+	if mode == "path" {
 		candidates = ", paths AS MATERIALIZED (SELECT job_id,part FROM retrieval_chunks WHERE file_paths@>ARRAY[$11::text])"
 		chunks = "paths candidates JOIN retrieval_chunks d ON (d.job_id,d.part)=(candidates.job_id,candidates.part)"
 	}
@@ -152,9 +147,11 @@ func retrievalStatement(mode string, commitScoped, candidatesOnly bool) string {
 		chunks += " JOIN commit_matches commit_hits ON commit_hits.id=d.id"
 	}
 	ranking := `ranked AS (SELECT *,row_number() OVER(PARTITION BY job_id,part ORDER BY score DESC,id) AS position FROM allowed)`
-	similarityFilter := ""
-	if semantic {
-		similarityFilter = " AND embedding.similarity>=0.35"
+	matchFilter := ""
+	if lexical {
+		matchFilter = " AND (d.lexical@@(SELECT query FROM terms) OR (d.part_lexical IS NOT NULL AND d.part_lexical@@(SELECT query FROM terms)))"
+	} else if semantic {
+		matchFilter = " AND embedding.similarity>=0.35"
 	}
 
 	if mode == "snapshot" {
@@ -168,11 +165,27 @@ func retrievalStatement(mode string, commitScoped, candidatesOnly bool) string {
 	} else if semantic {
 		score = "embedding.similarity"
 	}
-	projection := `d.id,d.job_id,d.part,` + sourceIdentityProjection + `,
- CASE WHEN j.source_kind='capture' THEN j.latest_revision=j.revision ELSE true END AS current,
- j.source_observed_at AS observed_at,`
-	if candidatesOnly {
-		projection = `d.id,d.job_id,d.part,j.source_observed_at AS observed_at,`
+	const projection = `d.id,d.job_id,d.part,j.source_observed_at AS observed_at,`
+	candidateName := "allowed"
+	candidateScore := score + " AS score"
+	joinTerms := " CROSS JOIN terms"
+	scoring := ""
+	if lexical {
+		candidateName = "matched"
+		candidateScore = "d.content_digest,d.title_terms"
+		joinTerms = ""
+		// Indexed terms are deterministic functions of the content and title terms.
+		// Reuse exact PostgreSQL rank for identical inputs after all access filters.
+		scoring = `, rank_keys AS (
+ SELECT matched.*,row_number() OVER(PARTITION BY content_digest,title_terms ORDER BY id) AS score_position
+ FROM matched
+ ), allowed AS (
+ SELECT k.id,k.job_id,k.part,k.observed_at,
+ max(CASE WHEN k.score_position=1 THEN (
+  SELECT ` + score + ` FROM retrieval_chunks d CROSS JOIN terms WHERE d.id=k.id
+ ) END) OVER(PARTITION BY k.content_digest,k.title_terms) AS score
+ FROM rank_keys k
+ )`
 	}
 	statement := `WITH forms AS (
  SELECT plainto_tsquery('simple',$8) AS simple_terms,plainto_tsquery('english',$8) AS english_terms,plainto_tsquery('russian',$8) AS russian_terms
@@ -184,15 +197,14 @@ func retrievalStatement(mode string, commitScoped, candidatesOnly bool) string {
  SELECT j.id,` + sourceIdentityProjection + `,j.source_observed_at,cs.latest_revision
  FROM retrieval_jobs j ` + sourceJoins + `
  WHERE ` + eligibleSources + ` AND j.completed_at IS NOT NULL
- AND ($12::text='' OR (j.source_kind='capture' AND j.session_id::text=$12))
- )` + vectorScores + candidates + `, allowed AS MATERIALIZED (
- SELECT ` + projection + score + ` AS score
- FROM ` + chunks + ` JOIN authorized_jobs j ON j.id=d.job_id CROSS JOIN terms
- WHERE d.indexed_at<=COALESCE($16::timestamptz,transaction_timestamp())` + similarityFilter + `
+ AND ($12::text='' OR (j.source_kind='capture' AND j.session_id=NULLIF($12,'')::uuid))
+ )` + vectorScores + candidates + `, ` + candidateName + ` AS MATERIALIZED (
+ SELECT ` + projection + candidateScore + `
+ FROM ` + chunks + ` JOIN authorized_jobs j ON j.id=d.job_id` + joinTerms + `
+ WHERE d.indexed_at<=COALESCE($16::timestamptz,transaction_timestamp())` + matchFilter + `
  AND (COALESCE(cardinality($7::text[]),0)=0 OR d.kind=ANY($7::text[]))
  AND ($10::text='' OR d.id=$10)
  AND ($11::text='' OR EXISTS(SELECT 1 FROM retrieval_chunks paths WHERE paths.job_id=d.job_id AND paths.part=d.part AND cardinality(paths.file_paths)>0 AND paths.file_paths@>ARRAY[$11::text]))
- AND ($12::text='' OR (j.source_kind='capture' AND j.session_id::text=$12))
  AND ($13::text='' OR lower(d.metadata->>'agent')=$13)
  AND ($14::text='' OR lower(d.metadata->>'model')=$14 OR lower((d.metadata->>'provider')||'/'||(d.metadata->>'model'))=$14)
  AND ($15::text='' OR d.metadata->>'role'=$15)
@@ -203,7 +215,7 @@ func retrievalStatement(mode string, commitScoped, candidatesOnly bool) string {
  AND ((d.metadata->>'relation'='git_ai_reported' AND d.metadata->>'reported_commit'=$6) OR EXISTS(SELECT 1 FROM capture_commit_ranges message_range
  WHERE (message_range.repository_id,message_range.session_id,message_range.revision,message_range.sha)=(rc.repository_id,rc.session_id,rc.revision,rc.sha)
  AND CASE WHEN d.part ~ '^messages/[0-9]{1,4}$' THEN substring(d.part FROM 10)::integer>=message_range.start_message AND substring(d.part FROM 10)::integer<message_range.end_message ELSE false END))))
- ), ` + ranking + `, selected AS (
+ )` + scoring + `, ` + ranking + `, selected AS (
  SELECT * FROM ranked WHERE position=1
  AND (NOT $17::boolean OR score<$18::double precision OR(score=$18 AND(observed_at<$19::timestamptz OR(observed_at=$19 AND id>$20::text))))
  ORDER BY score DESC,observed_at DESC,id LIMIT $9
@@ -213,12 +225,12 @@ func retrievalStatement(mode string, commitScoped, candidatesOnly bool) string {
 	}
 	return statement + `
  SELECT s.id,d.kind,d.part,d.start_rune,d.end_rune,d.title,d.content,d.content_digest,
- s.source_kind,s.project_id::text,COALESCE(s.repository_id::text,''),COALESCE(s.session_id::text,''),COALESCE(s.revision,0),s.source_digest,COALESCE(s.code_sha,''),COALESCE(s.code_path,''),COALESCE(s.code_blob_id,''),d.line_start,d.line_end,
- s.current,s.observed_at,d.indexed_at,s.score,
- CASE WHEN s.source_kind='code' THEN ARRAY[s.code_sha] ELSE ARRAY(SELECT c.sha FROM capture_revision_commits rc JOIN commits c ON c.repository_id=rc.repository_id AND c.sha=rc.sha WHERE rc.repository_id=s.repository_id AND rc.session_id=s.session_id AND rc.revision=s.revision AND c.confirmed_at IS NOT NULL ORDER BY c.sha LIMIT 16) END,
- CASE WHEN s.source_kind='code' THEN 1 ELSE (SELECT count(*) FROM capture_revision_commits rc JOIN commits c ON c.repository_id=rc.repository_id AND c.sha=rc.sha WHERE rc.repository_id=s.repository_id AND rc.session_id=s.session_id AND rc.revision=s.revision AND c.confirmed_at IS NOT NULL) END,
+ j.source_kind,j.project_id::text,COALESCE(j.repository_id::text,''),COALESCE(j.session_id::text,''),COALESCE(j.revision,0),j.source_digest,COALESCE(j.code_sha,''),COALESCE(j.code_path,''),COALESCE(j.code_blob_id,''),d.line_start,d.line_end,
+ CASE WHEN j.source_kind='capture' THEN j.latest_revision=j.revision ELSE true END,s.observed_at,d.indexed_at,s.score,
+ CASE WHEN j.source_kind='code' THEN ARRAY[j.code_sha] ELSE ARRAY(SELECT c.sha FROM capture_revision_commits rc JOIN commits c ON c.repository_id=rc.repository_id AND c.sha=rc.sha WHERE rc.repository_id=j.repository_id AND rc.session_id=j.session_id AND rc.revision=j.revision AND c.confirmed_at IS NOT NULL ORDER BY c.sha LIMIT 16) END,
+ CASE WHEN j.source_kind='code' THEN 1 ELSE (SELECT count(*) FROM capture_revision_commits rc JOIN commits c ON c.repository_id=rc.repository_id AND c.sha=rc.sha WHERE rc.repository_id=j.repository_id AND rc.session_id=j.session_id AND rc.revision=j.revision AND c.confirmed_at IS NOT NULL) END,
  d.metadata,CASE WHEN $11::text<>'' THEN ARRAY[$11::text] ELSE COALESCE(paths.file_paths[1:8],'{}'::text[]) END,COALESCE(cardinality(paths.file_paths),0)
- FROM selected s JOIN retrieval_chunks d ON d.id=s.id
+ FROM selected s JOIN retrieval_chunks d ON d.id=s.id JOIN authorized_jobs j ON j.id=s.job_id
  LEFT JOIN retrieval_chunks paths ON paths.job_id=d.job_id AND paths.part=d.part AND cardinality(paths.file_paths)>0
  ORDER BY s.score DESC,s.observed_at DESC,s.id`
 }

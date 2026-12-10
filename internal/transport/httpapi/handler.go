@@ -209,6 +209,8 @@ func mapError(w http.ResponseWriter, err error) {
 		writeError(w, 403, "forbidden", "Access denied")
 	case errors.Is(err, application.ErrNotFound):
 		writeError(w, 404, "not_found", "Capture not found")
+	case errors.Is(err, application.ErrRetired):
+		writeError(w, 409, "capture_retired", "Capture was removed by the repository retention policy")
 	case errors.Is(err, application.ErrConflict):
 		writeError(w, 409, "conflict", "Capture identity conflicts with stored evidence")
 	case errors.Is(err, domain.ErrInvalid):

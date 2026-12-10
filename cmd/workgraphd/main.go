@@ -51,7 +51,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, output io.Writer) error {
-	const usage = "Usage: gitmorad serve | worker | embedding-worker | migrate | init-admin | bootstrap | issue-token | grant-operator | healthcheck | gateway | deployment | identity-server | users | recovery | egress | version"
+	const usage = "Usage: gitmorad serve | worker | embedding-worker | migrate | init-admin | bootstrap | issue-token | grant-operator | healthcheck | gateway | deployment | identity-server | users | recovery | retention | egress | version"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -68,6 +68,9 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 	}
 	if command == "egress" {
 		return egressCommand(ctx, args[1:], output)
+	}
+	if command == "retention" {
+		return retentionCommand(ctx, args[1:], output)
 	}
 	if command == "recovery" {
 		return recoveryCommand(ctx, args[1:], os.Stdin, output)

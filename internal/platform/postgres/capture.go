@@ -66,14 +66,27 @@ func (t *captureTransaction) PutRevision(ctx context.Context, session domain.Ses
 	if t.permission != access.WriteCapture || snapshot.RepositoryID != t.repository || session.Digest() == "" {
 		return false, access.ErrDenied
 	}
+	identities := []string{snapshot.SessionID}
+	if snapshot.Continuation != nil {
+		identities = append(identities, snapshot.Continuation.RootSessionID, snapshot.Continuation.PreviousSessionID)
+	}
 	identity, err := sessionIdentity(snapshot)
 	if err != nil {
 		return false, err
 	}
-	_, err = t.tx.Exec(ctx, `INSERT INTO capture_sessions(repository_id,session_id,originator_id,identity_digest,latest_revision)
-		VALUES($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING`, t.repository, snapshot.SessionID, t.subject, identity, snapshot.Revision)
+	var permitted bool
+	err = t.tx.QueryRow(ctx, `WITH allowed AS (
+ SELECT NOT EXISTS(SELECT 1 FROM capture_retired_sessions
+ WHERE repository_id=$1 AND session_id=ANY($6::text[]::uuid[])) AS permitted
+ ), inserted AS (
+ INSERT INTO capture_sessions(repository_id,session_id,originator_id,identity_digest,latest_revision)
+ SELECT $1,$2,$3,$4,$5 FROM allowed WHERE permitted ON CONFLICT DO NOTHING
+ ) SELECT permitted FROM allowed`, t.repository, snapshot.SessionID, t.subject, identity, snapshot.Revision, identities).Scan(&permitted)
 	if err != nil {
 		return false, err
+	}
+	if !permitted {
+		return false, application.ErrRetired
 	}
 	var existingIdentity, originator string
 	err = t.tx.QueryRow(ctx, `SELECT identity_digest,originator_id::text FROM capture_sessions
