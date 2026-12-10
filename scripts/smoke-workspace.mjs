@@ -519,6 +519,9 @@ try {
     .waitFor();
   await page.reload();
   assert.equal(await page.locator("html").getAttribute("lang"), "en");
+  await page
+    .getByRole("heading", { name: "Personal settings", exact: true })
+    .waitFor();
   await audit("preferences-en");
   for (const section of [
     "Members",

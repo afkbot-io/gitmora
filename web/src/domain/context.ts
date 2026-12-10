@@ -59,6 +59,8 @@ export interface AuthConfig {
   enabled: boolean;
   issuer?: string;
   login_path?: string;
+  password_enabled?: boolean;
+  oidc_enabled?: boolean;
 }
 export interface Source {
   kind: "capture" | "code";

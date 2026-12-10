@@ -47,6 +47,9 @@ func (s *Service) Config() domain.Config { return s.config }
 
 // Start creates a browser-specific flow after provider metadata is available; only hashes enter storage.
 func (s *Service) Start(ctx context.Context) (authorization, browser string, err error) {
+	if s.provider == nil {
+		return "", "", domain.ErrProvider
+	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	state, e := domain.NewSecret(domain.StatePrefix)
@@ -109,6 +112,9 @@ func (s *Service) FinishCLI(ctx context.Context, state, browser, code, oldCookie
 }
 
 func (s *Service) finish(ctx context.Context, state, browser, code, oldCookie string, cli bool) (domain.Login, error) {
+	if s.provider == nil {
+		return domain.Login{}, domain.ErrProvider
+	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	verifier, nonce, e := domain.Proof(state, browser)
@@ -146,6 +152,27 @@ func (s *Service) finish(ctx context.Context, state, browser, code, oldCookie st
 			}
 		}
 	}
+	return s.openSession(ctx, binding, identity.Username, oldCookie)
+}
+
+type localPasswordStore interface {
+	VerifyLocalPassword(context.Context, string, string) (domain.Binding, error)
+}
+
+// FinishPassword opens the same fenced browser session as OIDC after checking local credentials.
+func (s *Service) FinishPassword(ctx context.Context, username, password, oldCookie string) (domain.Login, error) {
+	verifier, ok := s.store.(localPasswordStore)
+	if !s.config.LocalPasswordEnabled || !ok {
+		return domain.Login{}, domain.ErrProvider
+	}
+	binding, err := verifier.VerifyLocalPassword(ctx, username, password)
+	if err != nil {
+		return domain.Login{}, err
+	}
+	return s.openSession(ctx, binding, "", oldCookie)
+}
+
+func (s *Service) openSession(ctx context.Context, binding domain.Binding, username, oldCookie string) (domain.Login, error) {
 	cookie, e := domain.NewSecret(domain.SessionPrefix)
 	if e != nil {
 		return domain.Login{}, e
@@ -162,7 +189,7 @@ func (s *Service) finish(ctx context.Context, state, browser, code, oldCookie st
 	if e != nil {
 		return domain.Login{}, e
 	}
-	session, e := s.store.OpenSession(ctx, domain.SessionSeed{Username: identity.Username, ID: id, CookieHash: domain.SecretHash(domain.SessionPrefix, cookie), CSRFHash: domain.SecretHash(domain.CSRFPrefix, csrf), Configuration: s.config.Fingerprint(), Binding: binding, Credential: issued.Record, OldCookieHash: domain.SecretHash(domain.SessionPrefix, oldCookie)})
+	session, e := s.store.OpenSession(ctx, domain.SessionSeed{Username: username, ID: id, CookieHash: domain.SecretHash(domain.SessionPrefix, cookie), CSRFHash: domain.SecretHash(domain.CSRFPrefix, csrf), Configuration: s.config.Fingerprint(), Binding: binding, Credential: issued.Record, OldCookieHash: domain.SecretHash(domain.SessionPrefix, oldCookie)})
 	if e != nil {
 		return domain.Login{}, e
 	}

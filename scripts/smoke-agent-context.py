@@ -15,6 +15,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import urllib.request
 import uuid
 
+from opencode_test_setup import prepare_opencode_dependencies
+
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("api_smoke", ROOT / "scripts/smoke-api.py")
 api = importlib.util.module_from_spec(spec)
@@ -133,7 +135,7 @@ def main():
         with tempfile.TemporaryDirectory(prefix="workgraph-mcp-agent-") as temporary:
             temp = Path(temporary)
             config_dir = temp / "config/opencode"
-            config_dir.mkdir(parents=True)
+            prepare_opencode_dependencies(config_dir)
             environment.update({"WORKGRAPH_TOKEN": identity["token"], "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
                                 "XDG_CONFIG_HOME": str(temp / "config"), "XDG_DATA_HOME": str(temp / "data"), "XDG_STATE_HOME": str(temp / "state"), "XDG_CACHE_HOME": str(temp / "cache"),
                                 **{key: "true" for key in ("OPENCODE_DISABLE_AUTOUPDATE", "OPENCODE_DISABLE_MODELS_FETCH", "OPENCODE_DISABLE_DEFAULT_PLUGINS", "OPENCODE_DISABLE_EXTERNAL_SKILLS", "OPENCODE_DISABLE_LSP_DOWNLOAD", "OPENCODE_DISABLE_CLAUDE_CODE", "OPENCODE_DISABLE_EMBEDDED_WEB_UI")}})

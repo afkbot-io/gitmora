@@ -20,9 +20,10 @@ var ErrUnauthenticated = errors.New("authentication required")
 
 // Principal is the authenticated credential identity; project roles are checked separately.
 type Principal struct {
-	UserID  string
-	TokenID string
-	Scopes  []Permission
+	UserID          string
+	TokenID         string
+	Scopes          []Permission
+	AgentProjectIDs []string
 }
 
 // Has reports whether this credential explicitly permits a supported capability.
@@ -31,6 +32,11 @@ func (p Principal) Has(permission Permission) bool {
 		return false
 	}
 	return slices.Contains(p.Scopes, permission)
+}
+
+// AllowsProject applies the optional project allowlist carried by an agent key.
+func (p Principal) AllowsProject(project string) bool {
+	return p.AgentProjectIDs == nil || slices.Contains(p.AgentProjectIDs, project)
 }
 
 // Authenticator resolves a raw bearer credential without persisting or logging it.

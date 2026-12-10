@@ -3,6 +3,8 @@ export interface OwnedKey {
   id: string;
   kind: "api" | "browser";
   parent_id?: string;
+  project_access?: "all" | "selected";
+  project_ids?: string[];
   label: string;
   scopes: string[];
   created_at: string;

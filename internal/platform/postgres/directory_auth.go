@@ -22,6 +22,7 @@ func directoryLock(ctx context.Context, tx pgx.Tx) error {
 type directoryActor struct {
 	principal access.Principal
 	operator  bool
+	kind      string
 	expires   time.Time
 }
 
@@ -30,8 +31,8 @@ func directoryAuthenticate(ctx context.Context, tx pgx.Tx, p access.Principal) (
 		return directoryActor{}, access.ErrDenied
 	}
 	var caps []string
-	out := directoryActor{principal: access.Principal{UserID: p.UserID, TokenID: p.TokenID, Scopes: []access.Permission{}}}
-	e := tx.QueryRow(ctx, `SELECT t.scopes,t.expires_at,EXISTS(SELECT 1 FROM directory_operators o WHERE o.user_id=u.id) FROM api_tokens t JOIN users u ON u.id=t.user_id WHERE t.id=$1 AND t.user_id=$2 AND t.revoked_at IS NULL AND t.expires_at>now() AND u.enabled AND u.deleted_at IS NULL FOR SHARE OF t,u`, p.TokenID, p.UserID).Scan(&caps, &out.expires, &out.operator)
+	out := directoryActor{principal: access.Principal{UserID: p.UserID, TokenID: p.TokenID, Scopes: []access.Permission{}, AgentProjectIDs: p.AgentProjectIDs}}
+	e := tx.QueryRow(ctx, `SELECT t.scopes,t.expires_at,t.auth_kind,EXISTS(SELECT 1 FROM directory_operators o WHERE o.user_id=u.id) FROM api_tokens t JOIN users u ON u.id=t.user_id WHERE t.id=$1 AND t.user_id=$2 AND t.revoked_at IS NULL AND t.expires_at>now() AND u.enabled AND u.deleted_at IS NULL FOR SHARE OF t,u`, p.TokenID, p.UserID).Scan(&caps, &out.expires, &out.kind, &out.operator)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return out, access.ErrDenied
 	}
@@ -50,7 +51,7 @@ func directoryAuthenticate(ctx context.Context, tx pgx.Tx, p access.Principal) (
 }
 func (a directoryActor) platform() bool { return a.operator && a.principal.Has(access.ManagePlatform) }
 func directoryProjectAuthority(ctx context.Context, tx pgx.Tx, a directoryActor, project string, manage bool) error {
-	if !identifier.Valid(project) || !a.principal.Has(access.ReadDirectory) {
+	if !identifier.Valid(project) || !a.principal.AllowsProject(project) || !a.principal.Has(access.ReadDirectory) {
 		return access.ErrDenied
 	}
 	if a.platform() {
@@ -84,6 +85,56 @@ func directoryProjectAuthority(ctx context.Context, tx pgx.Tx, a directoryActor,
 	}
 	return nil
 }
+
+// directoryProjectListAuthority validates a selected grant in one locked lookup.
+// The directory write lock keeps membership changes serialized with issuance.
+func directoryProjectListAuthority(ctx context.Context, tx pgx.Tx, a directoryActor, projects []string) error {
+	if len(projects) == 0 {
+		return nil
+	}
+	if !a.principal.Has(access.ReadDirectory) {
+		return access.ErrDenied
+	}
+	for _, project := range projects {
+		if !identifier.Valid(project) || !a.principal.AllowsProject(project) {
+			return access.ErrDenied
+		}
+	}
+	var rows pgx.Rows
+	var err error
+	if a.platform() {
+		rows, err = tx.Query(ctx, `SELECT 'owner' FROM projects WHERE id=ANY($1::uuid[])`, projects)
+	} else {
+		rows, err = tx.Query(ctx, `SELECT role FROM memberships WHERE user_id=$1 AND project_id=ANY($2::uuid[]) FOR SHARE`,
+			a.principal.UserID, projects)
+	}
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	found := 0
+	for rows.Next() {
+		var role string
+		if err := rows.Scan(&role); err != nil {
+			return err
+		}
+		if !a.platform() && !access.Allows(role, access.ReadDirectory) {
+			return access.ErrDenied
+		}
+		found++
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if found != len(projects) {
+		if a.platform() {
+			return domain.ErrNotFound
+		}
+		return access.ErrDenied
+	}
+	return nil
+}
+
 func directoryCommandCapability(a directoryActor, c domain.Command) error {
 	if c.Action == domain.RevokeToken {
 		if a.principal.Has(access.ManageCredentials) {

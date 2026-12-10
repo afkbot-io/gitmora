@@ -19,6 +19,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from opencode_test_setup import prepare_opencode_dependencies
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -54,7 +56,7 @@ def main():
             repository = state / "repository"
             repository.mkdir()
             config_dir = state / "config/opencode"
-            config_dir.mkdir(parents=True)
+            prepare_opencode_dependencies(config_dir)
             environment.update({"WORKGRAPH_TOKEN": identity["token"], "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
                 "GIT_AUTHOR_NAME": "Native pages", "GIT_AUTHOR_EMAIL": "native@example.invalid", "GIT_COMMITTER_NAME": "Native pages", "GIT_COMMITTER_EMAIL": "native@example.invalid",
                 **{"XDG_" + k + "_HOME": str(state / k.lower()) for k in ("CONFIG", "DATA", "STATE", "CACHE")},

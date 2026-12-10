@@ -20,7 +20,7 @@ func (s *RetrievalStore) Authorize(ctx context.Context, p access.Principal, q do
 }
 
 func (s *RetrievalStore) authorized(ctx context.Context, p access.Principal, project, repository string, fn func(pgx.Tx) error) error {
-	if !identifier.Valid(p.UserID) || !identifier.Valid(project) || (!p.Has(access.ReadCapture) && !p.Has(access.ReadIntegration)) {
+	if !identifier.Valid(p.UserID) || !identifier.Valid(project) || !p.AllowsProject(project) || (!p.Has(access.ReadCapture) && !p.Has(access.ReadIntegration)) {
 		return access.ErrDenied
 	}
 	tx, err := s.pool.Begin(ctx)

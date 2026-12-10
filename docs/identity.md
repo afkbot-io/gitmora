@@ -25,6 +25,21 @@ Discovery happens on login, not API startup, and caches metadata briefly. A prov
 
 API nodes sharing a database must use identical OIDC/public-origin/session policy settings. Policy changes/disable revoke existing browser grants, their delegated children and pending flows. Returning to an earlier configuration cannot revive them. Client-secret-only rotation preserves public identity policy. The ordinary synchronization/index worker does not activate or change browser policy.
 
+## Вход по паролю Gitmora
+
+Задайте `WORKGRAPH_PUBLIC_URL` и `WORKGRAPH_LOCAL_PASSWORD_LOGIN=true`
+в окружении API. После миграций установите пароль для существующего пользователя
+с логином командой `gitmorad users set-local-password --user <UUID>`.
+Команда запрашивает пароль дважды без отображения. Пароль должен занимать
+от 12 до 72 байт UTF-8. Смена пароля отзывает браузерные сессии, открытые
+этим способом.
+
+Оба способа входа можно включить одновременно. Для Keycloak Летсто задайте
+`WORKGRAPH_OIDC_ISSUER=https://id.example.com/realms/team` и
+данные отдельного клиента `gitmora`. При заданном
+`WORKGRAPH_OIDC_ACCESS_ROLE=access` ID token должен содержать эту роль
+в массиве `service_roles`. Локальные проектные роли проверяются после входа.
+
 ## Bind identities explicitly
 
 For hosted password accounts, use [the hidden-password operator command](accounts.md), which creates the provider account and exact local binding together. Assign memberships through [directory administration](directory.md). For an independently provisioned provider identity, an installation operator with `directory:read,platform:manage` can register its exact opaque subject through “Привязки входа” in the workspace or the API:

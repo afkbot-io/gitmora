@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -233,6 +234,12 @@ func (c *Client) Exchange(ctx context.Context, code, verifier, nonce string) (do
 	}
 	if verified.AccessTokenHash != "" && verified.VerifyAccessToken(token.AccessToken) != nil {
 		return domain.Identity{}, domain.ErrLogin
+	}
+	if c.config.AccessRole != "" {
+		var roles []string
+		if json.Unmarshal(fields["service_roles"], &roles) != nil || !slices.Contains(roles, c.config.AccessRole) {
+			return domain.Identity{}, domain.ErrLogin
+		}
 	}
 	var profile struct {
 		Name     string `json:"name"`

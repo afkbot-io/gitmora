@@ -37,13 +37,15 @@ const (
 
 // Config contains only public operator settings; no provider token or client secret enters fingerprints.
 type Config struct {
-	RegistrationEnabled bool   `json:"registration_enabled,omitempty"`
-	Issuer              string `json:"issuer"`
-	ClientID            string `json:"client_id"`
-	PublicURL           string `json:"public_url"`
-	AuthStyle           string `json:"auth_style"`
-	SessionSeconds      int    `json:"session_seconds"`
-	Policy              string `json:"policy"`
+	LocalPasswordEnabled bool   `json:"local_password_enabled,omitempty"`
+	AccessRole           string `json:"access_role,omitempty"`
+	RegistrationEnabled  bool   `json:"registration_enabled,omitempty"`
+	Issuer               string `json:"issuer"`
+	ClientID             string `json:"client_id"`
+	PublicURL            string `json:"public_url"`
+	AuthStyle            string `json:"auth_style"`
+	SessionSeconds       int    `json:"session_seconds"`
+	Policy               string `json:"policy"`
 }
 
 // URL accepts HTTPS identity endpoints or loopback HTTP for local integration/development.
@@ -79,12 +81,23 @@ func Origin(u *url.URL) string {
 	}
 	return u.Scheme + "://" + host
 }
+
+const LocalPasswordIssuer = "urn:gitmora:password"
+
 func NormalizeConfig(c Config) (Config, error) {
-	if _, e := URL(c.Issuer); e != nil {
-		return Config{}, e
+	if c.Issuer == "" {
+		if !c.LocalPasswordEnabled || c.ClientID != "" || c.RegistrationEnabled || c.AccessRole != "" {
+			return Config{}, ErrInvalid
+		}
+	} else if _, e := URL(c.Issuer); e != nil || c.ClientID == "" {
+		return Config{}, ErrInvalid
 	}
 	public, e := URL(c.PublicURL)
-	if e != nil || public.Path != "" && public.Path != "/" || c.ClientID == "" || len(c.ClientID) > 200 || strings.TrimSpace(c.ClientID) != c.ClientID || strings.ContainsAny(c.ClientID, "\x00\r\n") || c.SessionSeconds < 900 || c.SessionSeconds > 28800 || c.Policy != Policy || (c.AuthStyle != "basic" && c.AuthStyle != "post") {
+	if e != nil || public.Path != "" && public.Path != "/" || len(c.ClientID) > 200 || strings.TrimSpace(c.ClientID) != c.ClientID || strings.ContainsAny(c.ClientID, "\x00\r\n") || c.SessionSeconds < 900 || c.SessionSeconds > 28800 || c.Policy != Policy || (c.AuthStyle != "basic" && c.AuthStyle != "post") {
+		return Config{}, ErrInvalid
+	}
+	if len(c.AccessRole) > 100 || strings.TrimSpace(c.AccessRole) != c.AccessRole ||
+		strings.ContainsAny(c.AccessRole, "\x00\r\n") {
 		return Config{}, ErrInvalid
 	}
 	c.PublicURL = Origin(public)

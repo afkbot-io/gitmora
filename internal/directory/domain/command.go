@@ -363,14 +363,39 @@ type Me struct {
 
 // TokenInput permits only limited self-delegation; no credential secret appears in its fingerprint or stored views.
 type TokenInput struct {
-	RequestID  string              `json:"request_id"`
-	Label      string              `json:"label"`
-	Scopes     []access.Permission `json:"scopes"`
-	TTLSeconds int64               `json:"ttl_seconds"`
+	RequestID     string              `json:"request_id"`
+	Label         string              `json:"label"`
+	Scopes        []access.Permission `json:"scopes"`
+	TTLSeconds    int64               `json:"ttl_seconds"`
+	ProjectAccess string              `json:"project_access,omitempty"`
+	ProjectIDs    []string            `json:"project_ids,omitempty"`
 }
 
 func (t TokenInput) Normalize() (TokenInput, error) {
-	if !identifier.Valid(t.RequestID) || t.TTLSeconds < 60 || t.TTLSeconds > 90*24*60*60 || len(t.Scopes) < 1 || len(t.Scopes) > 32 {
+	if !identifier.Valid(t.RequestID) || len(t.Scopes) < 1 || len(t.Scopes) > 32 {
+		return TokenInput{}, ErrInvalid
+	}
+	switch t.ProjectAccess {
+	case "":
+		if len(t.ProjectIDs) != 0 || t.TTLSeconds < 60 || t.TTLSeconds > 90*86400 {
+			return TokenInput{}, ErrInvalid
+		}
+	case "all", "selected":
+		if t.TTLSeconds < 86400 || t.TTLSeconds > 365*86400 || t.TTLSeconds%86400 != 0 ||
+			(t.ProjectAccess == "all") != (len(t.ProjectIDs) == 0) || len(t.ProjectIDs) > 50 {
+			return TokenInput{}, ErrInvalid
+		}
+		t.ProjectIDs = slices.Clone(t.ProjectIDs)
+		slices.Sort(t.ProjectIDs)
+		if len(slices.Compact(slices.Clone(t.ProjectIDs))) != len(t.ProjectIDs) {
+			return TokenInput{}, ErrInvalid
+		}
+		for _, id := range t.ProjectIDs {
+			if !identifier.Valid(id) {
+				return TokenInput{}, ErrInvalid
+			}
+		}
+	default:
 		return TokenInput{}, ErrInvalid
 	}
 	label, e := Name(t.Label, 120)
@@ -382,23 +407,29 @@ func (t TokenInput) Normalize() (TokenInput, error) {
 	slices.Sort(t.Scopes)
 	t.Scopes = slices.Compact(t.Scopes)
 	for _, cap := range t.Scopes {
-		if !access.SupportedPermission(cap) {
+		if !access.SupportedPermission(cap) || (t.ProjectAccess != "" &&
+			cap != access.ReadCapture && cap != access.ReadIntegration && cap != access.ReadDirectory) {
 			return TokenInput{}, ErrInvalid
 		}
+	}
+	if t.ProjectAccess != "" && !slices.Contains(t.Scopes, access.ReadCapture) && !slices.Contains(t.Scopes, access.ReadIntegration) {
+		return TokenInput{}, ErrInvalid
 	}
 	return t, nil
 }
 
 // Token exposes owned credential metadata, including its revocation parent, but never the hash or bearer.
 type Token struct {
-	Kind      string              `json:"kind"`
-	ParentID  string              `json:"parent_id,omitempty"`
-	ID        string              `json:"id"`
-	Label     string              `json:"label"`
-	Scopes    []access.Permission `json:"scopes"`
-	CreatedAt time.Time           `json:"created_at"`
-	ExpiresAt time.Time           `json:"expires_at"`
-	RevokedAt *time.Time          `json:"revoked_at,omitempty"`
+	ProjectAccess string              `json:"project_access,omitempty"`
+	ProjectIDs    []string            `json:"project_ids,omitempty"`
+	Kind          string              `json:"kind"`
+	ParentID      string              `json:"parent_id,omitempty"`
+	ID            string              `json:"id"`
+	Label         string              `json:"label"`
+	Scopes        []access.Permission `json:"scopes"`
+	CreatedAt     time.Time           `json:"created_at"`
+	ExpiresAt     time.Time           `json:"expires_at"`
+	RevokedAt     *time.Time          `json:"revoked_at,omitempty"`
 }
 
 // IssuedToken includes a bearer once, after durable first acceptance; replay returns metadata only.

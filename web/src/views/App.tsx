@@ -7,8 +7,11 @@ import type { AuthConfig, Me } from "../domain/context.js";
 import { ApiClient, ApiError } from "../transport/api.js";
 import { aborted } from "./shared.js";
 import { Login } from "./Login.js";
-import { Workspace } from "./Workspace.js";
 import { cliCodeFromHash, cliLoginPath } from "../domain/cli.js";
+
+const Workspace = lazy(() =>
+  import("./Workspace.js").then(({ Workspace }) => ({ default: Workspace })),
+);
 
 const CLIConsent = lazy(() =>
   import("./credentials/CLIConsent.js").then((module) => ({
@@ -49,38 +52,37 @@ export function App() {
     const controller = new AbortController();
     client.onUnauthorized = () => {
       setMe(null);
-      setChecking(false);
-      if (authenticated.current) setError("Сессия завершена. Войдите снова.");
+      if (authenticated.current) {
+        setChecking(false);
+        setError("Сессия завершена. Войдите снова.");
+      }
       authenticated.current = false;
     };
-    void (async () => {
-      try {
-        setConfig(
-          await client.request<AuthConfig>(
-            "/v1/auth/config",
-            undefined,
-            controller.signal,
-          ),
-        );
-      } catch (e) {
-        if (!aborted(e)) setError(readableError(e));
-      }
+    // A missing session clears the authenticated client's pending requests.
+    const publicClient = new ApiClient();
+    void Promise.allSettled([
+      publicClient.request<AuthConfig>(
+        "/v1/auth/config",
+        undefined,
+        controller.signal,
+      ),
+      client.request<Me>("/v1/me", undefined, controller.signal),
+    ]).then(([authConfig, session]) => {
       if (controller.signal.aborted) return;
-      try {
-        const current = await client.request<Me>(
-          "/v1/me",
-          undefined,
-          controller.signal,
-        );
+      if (authConfig.status === "fulfilled") setConfig(authConfig.value);
+      else if (!aborted(authConfig.reason))
+        setError(readableError(authConfig.reason));
+      if (session.status === "fulfilled") {
         authenticated.current = true;
-        setMe(current);
-      } catch (e) {
-        if (!aborted(e) && !(e instanceof ApiError && e.status === 401))
-          setError(readableError(e));
-      } finally {
-        if (!controller.signal.aborted) setChecking(false);
+        setMe(session.value);
+      } else if (
+        !aborted(session.reason) &&
+        !(session.reason instanceof ApiError && session.reason.status === 401)
+      ) {
+        setError(readableError(session.reason));
       }
-    })();
+      setChecking(false);
+    });
     return () => {
       controller.abort();
       client.onUnauthorized = undefined;
@@ -135,6 +137,13 @@ export function App() {
         checking={checking}
         error={error}
         retryLogout={logoutFailed ? logout : undefined}
+        onPassword={async (username, password) => {
+          await client.request("/v1/auth/password", { username, password });
+          const current = await client.request<Me>("/v1/me");
+          authenticated.current = true;
+          setError("");
+          setMe(current);
+        }}
         {...(cliCode ? { loginHref: cliLoginPath(cliCode) } : {})}
       />
     );
@@ -157,15 +166,24 @@ export function App() {
       </Suspense>
     );
   return (
-    <Workspace
-      key={me.token_id}
-      client={client}
-      me={me}
-      logout={logout}
-      onMe={setMe}
-      authConfig={config}
-      notice={error}
-      clearNotice={() => setError("")}
-    />
+    <Suspense
+      fallback={
+        <main className="p-6">
+          <h1>Gitmora</h1>
+          <p role="status">{translate("Загрузка…")}</p>
+        </main>
+      }
+    >
+      <Workspace
+        key={me.token_id}
+        client={client}
+        me={me}
+        logout={logout}
+        onMe={setMe}
+        authConfig={config}
+        notice={error}
+        clearNotice={() => setError("")}
+      />
+    </Suspense>
   );
 }

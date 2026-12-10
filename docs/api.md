@@ -6,6 +6,14 @@ The additive `POST /v1/context/pack` route and `context.pack` MCP tool are docum
 
 `POST /v1/context/browse` and read-only `context.browse` discover authorized cached session-window/MR headers with stable typed pagination. The [work navigation contract](work-navigation.md) describes independent capabilities, availability gates, decimal cursors and human session/MR workflows.
 
+## Токены агента
+
+В браузере «Доступ агенту» выпускает отдельные MCP-токены со сроком
+от 1 до 365 дней. `POST /v1/me/tokens` принимает `project_access: "all"`
+или `"selected"` вместе с `project_ids`. Токен действует на `/mcp` через
+Streamable HTTP и наследует актуальное членство владельца. Токен можно
+отозвать из того же раздела. Подробности подключения есть в [ai.md](../web/public/ai.md).
+
 ## Authentication and isolation
 
 Send `Authorization: Bearer <Gitmora token>`. Tokens have independent `capture:read` and `capture:write` capabilities, expiration and revocation. Repository membership is checked inside each persistence transaction; a token capability does not override a membership role. Readers cannot upload. User disablement and revocation are observed on subsequent authentication; an already accepted in-flight request may finish.

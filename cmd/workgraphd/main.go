@@ -295,7 +295,7 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 		if embeddings != nil {
 			retrievalService.WithEmbeddings(embeddings)
 		}
-		handler := httpapi.NewHandler(httpapi.Config{Captures: application.NewService(postgres.NewCaptureStore(pool)), Authenticator: postgres.NewCredentialStore(pool), Ready: func(ctx context.Context) error { return postgres.VerifySchema(ctx, pool) }, Forge: forgePort, Code: codePort, Retrieval: retrievalService, ContextPacks: contextapp.NewService(postgres.NewContextStore(pool), retrievalService), ContextBrowser: contextapp.NewBrowser(postgres.NewContextStore(pool)), ContextResolver: contextapp.NewResolver(postgres.NewContextStore(pool)), Directory: directoryService, Identity: identityPort, CLIEnrollment: cliEnrollment, MCPAllowedOrigins: origins, MCPPublicOrigin: publicOrigin, WebUI: webui.Embedded()})
+		handler := httpapi.NewHandler(httpapi.Config{Captures: application.NewService(postgres.NewCaptureStore(pool)), Authenticator: postgres.NewCredentialStore(pool), Ready: func(ctx context.Context) error { return postgres.VerifySchema(ctx, pool) }, Forge: forgePort, Code: codePort, Retrieval: retrievalService, ContextPacks: contextapp.NewService(postgres.NewContextStore(pool), retrievalService), ContextBrowser: contextapp.NewBrowser(postgres.NewContextStore(pool)), ContextResolver: contextapp.NewResolver(postgres.NewContextStore(pool)), Directory: directoryService, Identity: identityPort, CLIEnrollment: cliEnrollment, MCPAllowedOrigins: origins, MCPPublicOrigin: publicOrigin, WebUI: webui.Embedded(publicOrigin)})
 		return serve(ctx, listen, handler)
 	default:
 		return errors.New("unsupported command")
@@ -314,7 +314,15 @@ func identityService(ctx context.Context, pool *pgxpool.Pool) (*identityapp.Serv
 		return nil, err
 	}
 	issuer, client, secret := os.Getenv("WORKGRAPH_OIDC_ISSUER"), os.Getenv("WORKGRAPH_OIDC_CLIENT_ID"), clientSecret.Reveal()
-	if issuer == "" && client == "" && secret == "" {
+	local := os.Getenv("WORKGRAPH_LOCAL_PASSWORD_LOGIN")
+	if local != "" && local != "true" && local != "false" {
+		return nil, errors.New("invalid local password login configuration")
+	}
+	role := os.Getenv("WORKGRAPH_OIDC_ACCESS_ROLE")
+	if issuer == "" && (client != "" || secret != "" || role != "") {
+		return nil, errors.New("OIDC issuer/client configuration is required")
+	}
+	if issuer == "" && client == "" && secret == "" && local != "true" {
 		if registration || os.Getenv("WORKGRAPH_OIDC_AUTH_STYLE") != "" || os.Getenv("WORKGRAPH_OIDC_SESSION_SECONDS") != "" {
 			return nil, errors.New("OIDC issuer/client configuration is required")
 		}
@@ -335,13 +343,16 @@ func identityService(ctx context.Context, pool *pgxpool.Pool) (*identityapp.Serv
 		}
 		seconds = n
 	}
-	config, err := identitydomain.NormalizeConfig(identitydomain.Config{RegistrationEnabled: registration, Issuer: issuer, ClientID: client, PublicURL: os.Getenv("WORKGRAPH_PUBLIC_URL"), AuthStyle: style, SessionSeconds: seconds, Policy: identitydomain.Policy})
+	config, err := identitydomain.NormalizeConfig(identitydomain.Config{LocalPasswordEnabled: local == "true", AccessRole: role, RegistrationEnabled: registration, Issuer: issuer, ClientID: client, PublicURL: os.Getenv("WORKGRAPH_PUBLIC_URL"), AuthStyle: style, SessionSeconds: seconds, Policy: identitydomain.Policy})
 	if err != nil {
 		return nil, errors.New("invalid OIDC/public origin configuration")
 	}
-	provider, err := identityoidc.New(config, secret)
-	if err != nil {
-		return nil, errors.New("invalid local OIDC client configuration")
+	var provider identityapp.Provider
+	if config.Issuer != "" {
+		provider, err = identityoidc.New(config, secret)
+		if err != nil {
+			return nil, errors.New("invalid OIDC client configuration")
+		}
 	}
 	if err = store.ActivatePolicy(ctx, config.Fingerprint(), registration); err != nil {
 		return nil, err

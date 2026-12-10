@@ -1,8 +1,10 @@
 package domain_test
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+	"workgraph.local/platform/internal/access"
 
 	"workgraph.local/platform/internal/directory/domain"
 )
@@ -52,5 +54,26 @@ func TestLastEnabledAdministratorAndDelegationBounds(t *testing.T) {
 	}
 	if domain.MatchVersion(1, 2) == nil || domain.MatchVersion(0, 0) == nil {
 		t.Fatal("stale/zero version accepted")
+	}
+}
+
+func TestAgentTokenCanLastOneYear(t *testing.T) {
+	input := domain.TokenInput{
+		RequestID: "44444444-4444-4444-8444-444444444444",
+		Label:     "Проекты агента", Scopes: []access.Permission{access.ReadCapture},
+		TTLSeconds: 365 * 86400,
+	}
+	if _, err := input.Normalize(); err == nil {
+		t.Fatal("legacy delegation must remain limited")
+	}
+	if err := json.Unmarshal([]byte("{\"project_access\":\"all\"}"), &input); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := input.Normalize(); err != nil {
+		t.Fatalf("one-year agent token: %v", err)
+	}
+	input.TTLSeconds++
+	if _, err := input.Normalize(); err == nil {
+		t.Fatal("over one year was accepted")
 	}
 }
