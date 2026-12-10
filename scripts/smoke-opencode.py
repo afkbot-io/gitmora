@@ -21,6 +21,8 @@ import urllib.parse
 import urllib.request
 import uuid
 
+from opencode_test_setup import prepare_opencode_dependencies
+
 ROOT = Path(__file__).resolve().parent.parent
 spec = importlib.util.spec_from_file_location("api_smoke", ROOT / "scripts/smoke-api.py")
 assert spec and spec.loader
@@ -117,6 +119,7 @@ def main() -> None:
             collector("init", "--server", base, "--repository-id", identity["repository_id"])
             collector("agent", "enable", "opencode", "--config-dir", str(config_dir))
             config = {"autoupdate": False, "share": "disabled", "enabled_providers": ["workgraph-local"], "model": "workgraph-local/fixture", "small_model": "workgraph-local/fixture", "permission": {"*": "deny", "bash": "allow"}, "lsp": False, "formatter": False, "compaction": {"auto": False, "prune": False}, "provider": {"workgraph-local": {"npm": "@ai-sdk/openai-compatible", "name": "Local fixture", "options": {"baseURL": f"http://127.0.0.1:{provider.server_port}/v1", "apiKey": "fixture-local"}, "models": {"fixture": {"name": "Fixture", "tool_call": True, "limit": {"context": 32000, "output": 2048}}}}}}
+            prepare_opencode_dependencies(config_dir)
             (config_dir / "opencode.json").write_text(json.dumps(config))
             binary = str(ROOT / "node_modules/.bin/opencode")
             native = run(binary, "run", "--format", "json", "--model", "workgraph-local/fixture", "Implement native test. DB_PASSWORD=native-never-persist", timeout=55)

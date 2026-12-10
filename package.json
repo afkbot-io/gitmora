@@ -17,6 +17,7 @@
     "test:agents": "npm run build:agents && node --test build/agents/tests/opencode/*.test.js"
   },
   "devDependencies": {
+    "@opencode-ai/plugin": "1.19.5",
     "@opencode-ai/sdk": "1.19.5",
     "@tailwindcss/vite": "4.3.3",
     "@types/node": "22.19.7",
