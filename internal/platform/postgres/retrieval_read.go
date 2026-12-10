@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -88,6 +89,7 @@ const sourceIdentityProjection = `j.source_kind,j.project_id,j.repository_id,j.s
 // Materialize the single query row once, including when PostgreSQL chooses a generic plan.
 var queryPrefix = retrievalQuery("plain", false)
 var lexicalQueryPrefix = retrievalQuery("lexical", false)
+var repeatedLexicalQueryPrefix = retrievalQuery("lexical_reuse", false)
 var pathQueryPrefix = retrievalQuery("path", false)
 var commitQueryPrefix = retrievalQuery("plain", true)
 var commitLexicalQueryPrefix = retrievalQuery("lexical", true)
@@ -97,6 +99,32 @@ var lexicalCandidatesQuery = retrievalStatement("lexical", false, true)
 var semanticCandidatesQuery = retrievalStatement("semantic", false, true)
 var commitLexicalCandidatesQuery = retrievalStatement("lexical", true, true)
 var commitSemanticCandidatesQuery = retrievalStatement("semantic", true, true)
+
+const searchTerms = `WITH forms AS (
+ SELECT plainto_tsquery('simple',$8) AS simple_terms,plainto_tsquery('english',$8) AS english_terms,plainto_tsquery('russian',$8) AS russian_terms
+ ), terms AS MATERIALIZED (
+ SELECT simple_terms || CASE WHEN english_terms=simple_terms THEN ''::tsquery ELSE english_terms END
+ || CASE WHEN russian_terms=simple_terms OR russian_terms=english_terms THEN ''::tsquery ELSE russian_terms END AS query FROM forms
+ )`
+
+const lexicalMatch = `(d.lexical@@(SELECT query FROM terms) OR (d.part_lexical IS NOT NULL AND d.part_lexical@@(SELECT query FROM terms)))`
+
+// A separate, bounded probe keeps the PostgreSQL plans for direct and reused ranks
+// independent. The sample uses the same source scope and freshness as the read.
+var lexicalRankSample = strings.ReplaceAll(searchTerms, "$8", "$7") + `, sample_jobs AS MATERIALIZED (
+ SELECT j.id FROM retrieval_jobs j ` + sourceJoins + `
+ WHERE ` + eligibleSources + ` AND j.source_kind='capture' AND j.completed_at IS NOT NULL
+ LIMIT 64
+ )
+ SELECT count(*)>=32 AND count(DISTINCT(content_digest,title_terms))*2<=count(*)
+ FROM (
+ SELECT d.content_digest,d.title_terms
+ FROM sample_jobs j CROSS JOIN LATERAL (
+ SELECT d.content_digest,d.title_terms,d.lexical,d.part_lexical
+ FROM retrieval_chunks d WHERE d.job_id=j.id AND d.kind='session' AND d.indexed_at<=$6 LIMIT 8
+ ) d WHERE ` + lexicalMatch + `
+ LIMIT 128
+ ) sampled`
 
 // Resolve commit membership once per source before examining its message ranges. A
 // correlated source-membership probe per chunk grows with unrelated chat history.
@@ -122,11 +150,20 @@ func retrievalQuery(mode string, commitScoped bool) string {
 
 func retrievalStatement(mode string, commitScoped, candidatesOnly bool) string {
 	semantic := mode == "semantic"
-	lexical := mode == "lexical"
+	reuseRank := mode == "lexical_reuse"
+	lexical := mode == "lexical" || reuseRank
 	candidates := ""
 	vectorScores := ""
 	chunks := "retrieval_chunks d"
-	if mode == "path" {
+	sourceJob := "d.job_id"
+	if lexical {
+		// Avoid repeating a project-wide GIN scan for every job when index statistics are stale.
+		candidates = `, lexical_matches AS MATERIALIZED (
+ SELECT d.id,d.job_id FROM retrieval_chunks d WHERE ` + lexicalMatch + `
+ )`
+		chunks = "lexical_matches hit JOIN retrieval_chunks d ON d.id=hit.id"
+		sourceJob = "hit.job_id"
+	} else if mode == "path" {
 		candidates = ", paths AS MATERIALIZED (SELECT job_id,part FROM retrieval_chunks WHERE file_paths@>ARRAY[$11::text])"
 		chunks = "paths candidates JOIN retrieval_chunks d ON (d.job_id,d.part)=(candidates.job_id,candidates.part)"
 	}
@@ -148,9 +185,7 @@ func retrievalStatement(mode string, commitScoped, candidatesOnly bool) string {
 	}
 	ranking := `ranked AS (SELECT *,row_number() OVER(PARTITION BY job_id,part ORDER BY score DESC,id) AS position FROM allowed)`
 	matchFilter := ""
-	if lexical {
-		matchFilter = " AND (d.lexical@@(SELECT query FROM terms) OR (d.part_lexical IS NOT NULL AND d.part_lexical@@(SELECT query FROM terms)))"
-	} else if semantic {
+	if semantic {
 		matchFilter = " AND embedding.similarity>=0.35"
 	}
 
@@ -170,12 +205,11 @@ func retrievalStatement(mode string, commitScoped, candidatesOnly bool) string {
 	candidateScore := score + " AS score"
 	joinTerms := " CROSS JOIN terms"
 	scoring := ""
-	if lexical {
+	if reuseRank {
 		candidateName = "matched"
 		candidateScore = "d.content_digest,d.title_terms"
 		joinTerms = ""
 		// Indexed terms are deterministic functions of the content and title terms.
-		// Reuse exact PostgreSQL rank for identical inputs after all access filters.
 		scoring = `, rank_keys AS (
  SELECT matched.*,row_number() OVER(PARTITION BY content_digest,title_terms ORDER BY id) AS score_position
  FROM matched
@@ -187,12 +221,8 @@ func retrievalStatement(mode string, commitScoped, candidatesOnly bool) string {
  FROM rank_keys k
  )`
 	}
-	statement := `WITH forms AS (
- SELECT plainto_tsquery('simple',$8) AS simple_terms,plainto_tsquery('english',$8) AS english_terms,plainto_tsquery('russian',$8) AS russian_terms
- ), terms AS MATERIALIZED (
- SELECT simple_terms || CASE WHEN english_terms=simple_terms THEN ''::tsquery ELSE english_terms END
- || CASE WHEN russian_terms=simple_terms OR russian_terms=english_terms THEN ''::tsquery ELSE russian_terms END AS query FROM forms
- ),
+
+	statement := searchTerms + `,
  authorized_jobs AS MATERIALIZED (
  SELECT j.id,` + sourceIdentityProjection + `,j.source_observed_at,cs.latest_revision
  FROM retrieval_jobs j ` + sourceJoins + `
@@ -200,7 +230,7 @@ func retrievalStatement(mode string, commitScoped, candidatesOnly bool) string {
  AND ($12::text='' OR (j.source_kind='capture' AND j.session_id=NULLIF($12,'')::uuid))
  )` + vectorScores + candidates + `, ` + candidateName + ` AS MATERIALIZED (
  SELECT ` + projection + candidateScore + `
- FROM ` + chunks + ` JOIN authorized_jobs j ON j.id=d.job_id` + joinTerms + `
+ FROM ` + chunks + ` JOIN authorized_jobs j ON j.id=` + sourceJob + joinTerms + `
  WHERE d.indexed_at<=COALESCE($16::timestamptz,transaction_timestamp())` + matchFilter + `
  AND (COALESCE(cardinality($7::text[]),0)=0 OR d.kind=ANY($7::text[]))
  AND ($10::text='' OR d.id=$10)
@@ -253,6 +283,17 @@ func readChunks(ctx context.Context, tx pgx.Tx, p access.Principal, q domain.Que
 	}
 	if q.Snapshot != nil {
 		statement = snapshotQueryPrefix
+	} else if statement == lexicalQueryPrefix && q.SessionID == "" && q.FilePath == "" &&
+		q.Agent == "" && q.Model == "" && q.Role == "" && len(q.Kinds) == 0 {
+		var reuse bool
+		err := tx.QueryRow(ctx, lexicalRankSample, q.ProjectID, p.Has(access.ReadCapture),
+			p.Has(access.ReadIntegration), q.RepositoryID, q.History, q.ReadAt, q.Terms).Scan(&reuse)
+		if err != nil {
+			return nil, err
+		}
+		if reuse {
+			statement = repeatedLexicalQueryPrefix
+		}
 	}
 	rows, err := tx.Query(ctx, statement, retrievalArgs(p, q, id)...)
 	if err != nil {
