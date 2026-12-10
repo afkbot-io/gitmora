@@ -166,7 +166,14 @@ export function App() {
       </Suspense>
     );
   return (
-    <Suspense fallback={<span role="status">{translate("Загрузка…")}</span>}>
+    <Suspense
+      fallback={
+        <main className="p-6">
+          <h1>Gitmora</h1>
+          <p role="status">{translate("Загрузка…")}</p>
+        </main>
+      }
+    >
       <Workspace
         key={me.token_id}
         client={client}
