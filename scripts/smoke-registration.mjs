@@ -59,11 +59,25 @@ async function checkLocalTheme(page, name) {
   const sheets = await page.evaluate(() =>
     [...document.querySelectorAll("link[rel=stylesheet]")].map((e) => e.href),
   );
-  const icon = await page.locator('link[rel="icon"]').getAttribute("href");
-  assert.ok(icon, "Account page must declare a favicon");
-  const iconResponse = await page.request.get(new URL(icon, page.url()).href);
-  assert.equal(iconResponse.status(), 200, "Account favicon is missing");
-  assert.match(iconResponse.headers()["content-type"], /image\/svg\+xml/);
+  const expectedIcons = [
+    ['link[rel="icon"][type="image/svg+xml"]', /^image\/svg\+xml\b/],
+  ];
+  if (name === "entry-mobile") {
+    expectedIcons.push(
+      [
+        'link[rel="icon"][href$=".ico"]',
+        /^image\/(?:x-icon|vnd\.microsoft\.icon)\b/,
+      ],
+      ['link[rel="apple-touch-icon"]', /^image\/png\b/],
+    );
+  }
+  for (const [selector, contentType] of expectedIcons) {
+    const href = await page.locator(selector).getAttribute("href");
+    assert.ok(href, `Account page must declare ${selector}`);
+    const response = await page.request.get(new URL(href, page.url()).href);
+    assert.equal(response.status(), 200, `Account icon is missing: ${href}`);
+    assert.match(response.headers()["content-type"], contentType);
+  }
   const assets = [];
   for (const href of sheets) {
     const r = await page.request.get(href);
