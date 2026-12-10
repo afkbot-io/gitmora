@@ -129,6 +129,23 @@ try {
   assert.equal(await page.locator(".secret-disclosure").count(), 0);
   await page.setViewportSize({ width: 390, height: 844 });
   await auditUI(page, "personal-keys-mobile", { enabled: true, widths: [390] });
+  let projectPages = 0;
+  await page.route(
+    (url) =>
+      url.pathname === "/v1/projects" &&
+      url.searchParams.get("limit") === "100",
+    (route) => {
+      projectPages++;
+      return route.fulfill({
+        json: { items: [], next_id: fixture.project },
+      });
+    },
+  );
+  await page.goto(fixture.url + "/#view=keys");
+  await page
+    .getByText("Не удалось продолжить загрузку проектов.", { exact: true })
+    .waitFor();
+  assert.equal(projectPages, 2);
   assert.deepEqual(faults, []);
   console.log(
     JSON.stringify({

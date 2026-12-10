@@ -617,8 +617,14 @@ function AgentKeyIssue({
             controller.signal,
             { limit: 100, ...(after ? { after_id: after } : {}) },
           );
+          const next = page.next_id ?? "";
+          if (next && next <= after) {
+            throw new Error(
+              translate("Не удалось продолжить загрузку проектов."),
+            );
+          }
           items.push(...page.items.filter((item) => item.role));
-          after = page.next_id ?? "";
+          after = next;
         } while (after);
         if (!controller.signal.aborted) setProjects(items);
       } catch (e) {

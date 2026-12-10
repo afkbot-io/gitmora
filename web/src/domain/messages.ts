@@ -154,6 +154,8 @@ export const english: Readonly<Record<string, string>> = {
   "За доступом обратитесь к администратору команды.":
     "Contact your team administrator for access.",
   "Загружаем проекты…": "Loading projects…",
+  "Не удалось продолжить загрузку проектов.":
+    "Project loading could not continue.",
   "Загружаем репозитории…": "Loading repositories…",
   "Загружаем фрагмент…": "Loading fragment…",
   "Загружено сообщений: {0}": "Messages loaded: {0}",
