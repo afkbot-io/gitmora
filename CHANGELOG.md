@@ -1,5 +1,10 @@
 # Changes
 
+## 0.9.7
+
+- Add compact CLI search results with Unicode-safe evidence previews and the original pagination cursor.
+- Load the agent token project picker on demand and search projects by name.
+
 ## 0.9.6 — 2026-11-04
 
 - Match the optional PostgreSQL shared buffer cache to its 2 GB memory profile: use 512 MB buffers/shared memory to retain history/vector pages between searches.

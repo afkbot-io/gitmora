@@ -578,7 +578,11 @@ function AgentKeyIssue({
 }) {
   const [mode, setMode] = useState<"all" | "selected">("selected");
   const [projects, setProjects] = useState<Project[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const [projectSearch, setProjectSearch] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const canIssue = me.scopes.includes("credentials:manage");
   const [projectError, setProjectError] = useState("");
   const [projectIds, setProjectIds] = useState<string[]>([]);
   const [selectedScopes, setSelectedScopes] = useState<string[]>(
@@ -605,6 +609,9 @@ function AgentKeyIssue({
   );
 
   useEffect(() => {
+    if (!expanded || mode !== "selected" || !canIssue) return;
+    setLoading(true);
+    setProjectError("");
     const controller = new AbortController();
     async function readProjects() {
       try {
@@ -635,7 +642,7 @@ function AgentKeyIssue({
     }
     void readProjects();
     return () => controller.abort();
-  }, [client]);
+  }, [client, expanded, mode, canIssue, loadAttempt]);
 
   async function submit(event: FormEvent) {
     event.preventDefault();
@@ -645,11 +652,11 @@ function AgentKeyIssue({
       mode === "selected" &&
       (projectIds.length < 1 || projectIds.length > 50)
     ) {
-      setError("Выберите от 1 до 50 проектов.");
+      setError(translate("Выберите от 1 до 50 проектов."));
       return;
     }
     if (!selectedScopes.length) {
-      setError("Выберите хотя бы одно право чтения.");
+      setError(translate("Выберите хотя бы одно право чтения."));
       return;
     }
     const form = new FormData(event.currentTarget);
@@ -724,125 +731,158 @@ function AgentKeyIssue({
           <pre className="whitespace-pre-wrap wrap-anywhere p-3">{config}</pre>
         </details>
       </div>
-      {me.scopes.includes("credentials:manage") && (
-        <MutationForm
-          pending={action.pending || !!secret}
-          onSubmit={(event) => void submit(event)}
-          className={sharedStyles.setup + " [&_label.checkbox]:min-h-9"}
+      {canIssue && (
+        <details
+          className={sharedStyles.setup + " grid-cols-1"}
+          onToggle={(event) => setExpanded(event.currentTarget.open)}
         >
-          <h2>{translate("Выпустить токен агента")}</h2>
-          <div className={sharedStyles.formGrid}>
-            <label>
-              {translate("Название ключа")}
-              <input name="label" required maxLength={120} autoComplete="off" />
-            </label>
-            <label>
-              {translate("Срок действия в днях")}
-              <input
-                name="period"
-                type="number"
-                min={1}
-                max={365}
-                step={1}
-                defaultValue={30}
-                inputMode="numeric"
-                required
-                aria-describedby="gitmora-agent-period"
-              />
-              <small id="gitmora-agent-period">
-                {translate("От 1 до 365 дней")}
-              </small>
-            </label>
-          </div>
-          <fieldset className="mt-4 min-w-0">
-            <legend>{translate("Доступ к проектам")}</legend>
-            <label className="checkbox">
-              <input
-                type="radio"
-                name="agent-projects"
-                className="size-4! min-w-4! shrink-0!"
-                checked={mode === "selected"}
-                onChange={() => setMode("selected")}
-              />
-              {translate("Выбранные проекты")}
-            </label>
-            <label className="checkbox">
-              <input
-                type="radio"
-                name="agent-projects"
-                className="size-4! min-w-4! shrink-0!"
-                checked={mode === "all"}
-                onChange={() => setMode("all")}
-              />
-              {translate("Все доступные проекты")}
-            </label>
-            {mode === "all" ? (
-              <p className="text-muted">
-                {translate(
-                  "Доступ меняется вместе с вашим членством в проектах.",
-                )}
-              </p>
-            ) : (
-              <div
-                aria-busy={loading}
-                className="max-h-52 overflow-auto overscroll-contain"
-              >
-                {loading && (
-                  <p role="status">{translate("Загружаем проекты…")}</p>
-                )}
-                <ErrorNotice>{projectError}</ErrorNotice>
-                {projects.map((p) => (
-                  <label className="checkbox break-words" key={p.id}>
+          <summary>{translate("Выпустить токен")}</summary>
+          <MutationForm
+            pending={action.pending || !!secret}
+            onSubmit={(event) => void submit(event)}
+            className="mt-4 [&_label.checkbox]:min-h-9"
+          >
+            <div className={sharedStyles.formGrid}>
+              <label>
+                {translate("Название")}
+                <input
+                  name="label"
+                  required
+                  maxLength={120}
+                  autoComplete="off"
+                />
+              </label>
+              <label>
+                {translate("Срок действия в днях")}
+                <input
+                  name="period"
+                  type="number"
+                  min={1}
+                  max={365}
+                  step={1}
+                  defaultValue={30}
+                  inputMode="numeric"
+                  required
+                  aria-describedby="gitmora-agent-period"
+                />
+                <small id="gitmora-agent-period">
+                  {translate("От 1 до 365 дней")}
+                </small>
+              </label>
+            </div>
+            <fieldset className="mt-4 min-w-0">
+              <legend>{translate("Доступ к проектам")}</legend>
+              <label className="checkbox">
+                <input
+                  type="radio"
+                  name="agent-projects"
+                  className="size-4! min-w-4! shrink-0!"
+                  checked={mode === "selected"}
+                  onChange={() => setMode("selected")}
+                />
+                {translate("Выбранные проекты")}
+              </label>
+              <label className="checkbox">
+                <input
+                  type="radio"
+                  name="agent-projects"
+                  className="size-4! min-w-4! shrink-0!"
+                  checked={mode === "all"}
+                  onChange={() => setMode("all")}
+                />
+                {translate("Все доступные проекты")}
+              </label>
+              {mode === "selected" && (
+                <div>
+                  {projects.length > 8 && (
+                    <label>
+                      {translate("Поиск проектов")}
+                      <input
+                        type="search"
+                        value={projectSearch}
+                        onChange={(event) =>
+                          setProjectSearch(event.target.value)
+                        }
+                      />
+                    </label>
+                  )}
+                  <div
+                    aria-busy={loading}
+                    className="max-h-52 overflow-auto overscroll-contain"
+                  >
+                    {loading && (
+                      <p role="status">{translate("Загружаем проекты…")}</p>
+                    )}
+                    <ErrorNotice>{projectError}</ErrorNotice>
+                    {projectError && (
+                      <button
+                        type="button"
+                        className={buttonStyles.secondary}
+                        onClick={() => setLoadAttempt((value) => value + 1)}
+                      >
+                        {translate("Повторить")}
+                      </button>
+                    )}
+                    {projects
+                      .filter(({ name }) =>
+                        name
+                          .toLocaleLowerCase()
+                          .includes(projectSearch.trim().toLocaleLowerCase()),
+                      )
+                      .map((p) => (
+                        <label className="checkbox break-words" key={p.id}>
+                          <input
+                            type="checkbox"
+                            checked={projectIds.includes(p.id)}
+                            onChange={(event) => {
+                              const checked = event.target.checked;
+                              setProjectIds((current) =>
+                                checked
+                                  ? [...current, p.id]
+                                  : current.filter((id) => id !== p.id),
+                              );
+                            }}
+                          />
+                          {p.name}
+                        </label>
+                      ))}
+                  </div>
+                </div>
+              )}
+            </fieldset>
+            <fieldset className="mt-4 min-w-0">
+              <legend>{translate("Разрешения")}</legend>
+              {permissions
+                .filter(
+                  (item) =>
+                    ["capture:read", "integration:read"].includes(item.id) &&
+                    me.scopes.includes(item.id),
+                )
+                .map((item) => (
+                  <label className="checkbox" key={item.id}>
                     <input
                       type="checkbox"
-                      checked={projectIds.includes(p.id)}
+                      checked={selectedScopes.includes(item.id)}
                       onChange={(event) => {
                         const checked = event.target.checked;
-                        setProjectIds((current) =>
+                        setSelectedScopes((current) =>
                           checked
-                            ? [...current, p.id]
-                            : current.filter((id) => id !== p.id),
+                            ? [...current, item.id]
+                            : current.filter((id) => id !== item.id),
                         );
                       }}
                     />
-                    {p.name}
+                    {translate(item.label)}
                   </label>
                 ))}
-              </div>
-            )}
-          </fieldset>
-          <fieldset className="mt-4 min-w-0">
-            <legend>{translate("Права токена")}</legend>
-            {permissions
-              .filter(
-                (item) =>
-                  ["capture:read", "integration:read"].includes(item.id) &&
-                  me.scopes.includes(item.id),
-              )
-              .map((item) => (
-                <label className="checkbox" key={item.id}>
-                  <input
-                    type="checkbox"
-                    checked={selectedScopes.includes(item.id)}
-                    onChange={(event) => {
-                      const checked = event.target.checked;
-                      setSelectedScopes((current) =>
-                        checked
-                          ? [...current, item.id]
-                          : current.filter((id) => id !== item.id),
-                      );
-                    }}
-                  />
-                  {translate(item.label)}
-                </label>
-              ))}
-          </fieldset>
-          <ErrorNotice>{error}</ErrorNotice>
-          <MutationNotice action={action} />
-          <button type="submit" className={buttonStyles.primary}>
-            {translate("Выпустить токен агента")}
-          </button>
-        </MutationForm>
+            </fieldset>
+            <ErrorNotice>{error}</ErrorNotice>
+            <MutationNotice action={action} />
+            <button type="submit" className={buttonStyles.primary}>
+              {translate("Выпустить токен")}
+            </button>
+          </MutationForm>
+        </details>
       )}
       {secret && (
         <div className={sharedStyles.setup} aria-live="polite">
