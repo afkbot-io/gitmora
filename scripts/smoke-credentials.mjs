@@ -144,6 +144,16 @@ try {
     },
   );
   await page.goto(fixture.url + "/#view=keys");
+  const projectPicker = page
+    .locator("summary")
+    .filter({ hasText: /^Выпустить токен$/ });
+  await projectPicker.waitFor();
+  assert.equal(
+    projectPages,
+    0,
+    "Opening Agent access must not fetch the project picker",
+  );
+  await projectPicker.click();
   await page
     .getByText("Не удалось продолжить загрузку проектов.", { exact: true })
     .waitFor();

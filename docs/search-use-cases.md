@@ -53,3 +53,7 @@ Next steps toward Entire-like discovery are separately indexed commit/PR metadat
 larger real-corpus relevance evaluations, measured profile-specific ANN indexes and
 better local-agent handoff commands. Code hosting and autonomous server review are
 outside the current search-focused scope.
+
+## Короткая выдача CLI
+
+Добавьте `--compact` к `gitmora search`, чтобы получить до 280 символов на результат с ID источника, путём и диапазоном строк для кода. Для полного фрагмента повторите поиск без флага или откройте результат по ID через MCP. Для следующей страницы передайте `next` без изменений в `--after`.

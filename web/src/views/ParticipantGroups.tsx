@@ -140,11 +140,6 @@ export function ParticipantGroups({
   return (
     <section className={sharedStyles.setup} aria-labelledby={id + "-title"}>
       <h2 id={id + "-title"}>{translate("Группы участников")}</h2>
-      <p className="text-muted">
-        {translate(
-          "Подключайте одну группу к нескольким проектам. Изменения состава действуют во всех подключённых проектах.",
-        )}
-      </p>
       {loadError && <ErrorNotice>{loadError}</ErrorNotice>}
       {loadError && (
         <button
@@ -186,11 +181,7 @@ export function ParticipantGroups({
               </select>
             </label>
           ) : (
-            <p className="text-muted">
-              {translate(
-                "Нет групп. Создайте первую, чтобы выдать доступ нескольким участникам.",
-              )}
-            </p>
+            <p className="text-muted">{translate("Нет групп")}</p>
           ))}
         {groups && (
           <details open={groups.length === 0 || undefined}>
@@ -299,7 +290,7 @@ export function ParticipantGroups({
                 )}
                 {members?.length === 0 && (
                   <p className="text-muted">
-                    {translate("В группе пока нет участников.")}
+                    {translate("Нет участников в группе")}
                   </p>
                 )}
                 {members?.map((member) => (

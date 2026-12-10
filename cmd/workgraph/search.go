@@ -18,7 +18,7 @@ import (
 // searchCommand uses the same permission-aware endpoint as web and MCP. JSON
 // preserves evidence identities and opaque continuation fields for agent callers.
 func searchCommand(parent context.Context, args []string, out io.Writer) error {
-	const usage = "Usage: gitmora search <query> --server <URL> --project <UUID> [--repository <UUID>] [--mode auto|lexical|hybrid|semantic] [--agent <name>] [--model <id>] [--role <role>] [--commit <SHA>] [--path <path>] [--limit 20] [--after <cursor.json>]\nReturns JSON evidence and next; use next unchanged with --after to continue. Uses the saved account."
+	const usage = "Usage: gitmora search <query> --server <URL> --project <UUID> [--repository <UUID>] [--mode auto|lexical|hybrid|semantic] [--agent <name>] [--model <id>] [--role <role>] [--commit <SHA>] [--path <path>] [--limit 20] [--compact] [--after <cursor.json>]\nReturns JSON evidence and next; use next unchanged with --after to continue. Uses the saved account."
 	if len(args) == 0 || args[0] == "--help" {
 		_, err := fmt.Fprintln(out, usage)
 		return err
@@ -28,6 +28,7 @@ func searchCommand(parent context.Context, args []string, out io.Writer) error {
 	flags.SetOutput(io.Discard)
 	server := flags.String("server", "", "Gitmora server")
 	after := flags.String("after", "", "Search cursor JSON file")
+	compact := flags.Bool("compact", false, "Return short previews with evidence IDs")
 	flags.StringVar(&q.ProjectID, "project", "", "Project UUID")
 	flags.StringVar(&q.RepositoryID, "repository", "", "Repository UUID")
 	flags.StringVar(&q.Mode, "mode", "", "Search mode")
@@ -98,5 +99,41 @@ func searchCommand(parent context.Context, args []string, out io.Writer) error {
 	if result.SearchMode == "" {
 		result.SearchMode = "lexical"
 	}
-	return json.NewEncoder(out).Encode(result)
+	encoder := json.NewEncoder(out)
+	if *compact {
+		return encoder.Encode(compactSearchResult(result))
+	}
+	return encoder.Encode(result)
+}
+
+type compactSearchHit struct {
+	ID          string        `json:"id"`
+	Source      domain.Source `json:"source"`
+	Title       string        `json:"title"`
+	Preview     string        `json:"preview"`
+	Truncated   bool          `json:"truncated,omitempty"`
+	Current     bool          `json:"current"`
+	CommitCount int           `json:"confirmed_count"`
+	LineStart   int           `json:"line_start,omitempty"`
+	LineEnd     int           `json:"line_end,omitempty"`
+}
+
+type compactSearchPage struct {
+	domain.Result
+	Items []compactSearchHit `json:"items"`
+}
+
+func compactSearchResult(result domain.Result) compactSearchPage {
+	const previewLimit = 280
+	hits := make([]compactSearchHit, 0, len(result.Items))
+	for _, item := range result.Items {
+		runes := []rune(item.Content)
+		hits = append(hits, compactSearchHit{
+			ID: item.ID, Source: item.Source, Title: item.Title,
+			Preview:   string(runes[:min(len(runes), previewLimit)]),
+			Truncated: len(runes) > previewLimit, Current: item.Current,
+			CommitCount: item.ConfirmedCount, LineStart: item.LineStart, LineEnd: item.LineEnd,
+		})
+	}
+	return compactSearchPage{Result: result, Items: hits}
 }
