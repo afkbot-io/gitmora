@@ -77,7 +77,7 @@ func TestLocalPasswordSessionIssuesProjectScopedMCPKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	input.RequestID = requestID(t)
-	input.ProjectIDs = []string{future}
+	input.ProjectIDs = []string{project, future}
 	if _, err = directoryService.IssueToken(ctx, login.Session.Principal, input); !errors.Is(err, access.ErrDenied) {
 		t.Fatal("issued a key for a project outside membership", err)
 	}

@@ -35,7 +35,7 @@ API nodes sharing a database must use identical OIDC/public-origin/session polic
 этим способом.
 
 Оба способа входа можно включить одновременно. Для Keycloak Летсто задайте
-`WORKGRAPH_OIDC_ISSUER=https://id.letsto.team/auth/realms/letsto` и
+`WORKGRAPH_OIDC_ISSUER=https://id.example.com/realms/team` и
 данные отдельного клиента `gitmora`. При заданном
 `WORKGRAPH_OIDC_ACCESS_ROLE=access` ID token должен содержать эту роль
 в массиве `service_roles`. Локальные проектные роли проверяются после входа.

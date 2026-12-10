@@ -3,6 +3,7 @@ package webui
 
 import (
 	"embed"
+	"html"
 	"io/fs"
 	"net/http"
 	"path"
@@ -20,21 +21,30 @@ var contentTypes = map[string]string{
 	".js": "text/javascript; charset=utf-8", ".css": "text/css; charset=utf-8",
 	".woff": "font/woff", ".woff2": "font/woff2", ".svg": "image/svg+xml",
 	".txt": "text/plain; charset=utf-8",
-	".sh":  "text/plain; charset=utf-8",
-	".md":  "text/markdown; charset=utf-8",
+	".png": "image/png", ".ico": "image/x-icon",
+	".sh": "text/plain; charset=utf-8",
+	".md": "text/markdown; charset=utf-8",
 }
 
 // Embedded returns application bytes built before the Go binary is compiled.
-func Embedded() http.Handler {
+func Embedded(origin string) http.Handler {
 	assets, err := fs.Sub(bundled, "assets")
 	if err != nil {
 		panic("webui: embedded assets unavailable")
 	}
-	return New(assets)
+	return New(assets, origin)
 }
 
 // New intentionally has no SPA fallback: unknown API/asset paths never receive HTML.
-func New(assets fs.FS) http.Handler {
+func New(assets fs.FS, origin string) http.Handler {
+	index, indexErr := fs.ReadFile(assets, "index.html")
+	if indexErr == nil && origin != "" {
+		base := html.EscapeString(origin)
+		index = []byte(strings.NewReplacer(
+			`property="og:url" content="/"`, `property="og:url" content="`+base+`/"`,
+			`property="og:image" content="/`, `property="og:image" content="`+base+`/`,
+		).Replace(string(index)))
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -58,7 +68,10 @@ func New(assets fs.FS) http.Handler {
 				return
 			}
 		}
-		data, err := fs.ReadFile(assets, name)
+		data, err := index, indexErr
+		if name != "index.html" {
+			data, err = fs.ReadFile(assets, name)
+		}
 		if err != nil {
 			if name == "index.html" {
 				http.Error(w, "Build the local web application before compiling this server.", 503)

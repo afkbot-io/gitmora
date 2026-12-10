@@ -104,10 +104,8 @@ func (s *DirectoryStore) IssueToken(ctx context.Context, p access.Principal, inp
 		if a.kind != "browser" {
 			return domain.Token{}, false, domain.ErrDelegation
 		}
-		for _, project := range input.ProjectIDs {
-			if e = directoryProjectAuthority(ctx, tx, a, project, false); e != nil {
-				return domain.Token{}, false, e
-			}
+		if e = directoryProjectListAuthority(ctx, tx, a, input.ProjectIDs); e != nil {
+			return domain.Token{}, false, e
 		}
 	} else if record.ExpiresAt.After(a.expires) {
 		return domain.Token{}, false, domain.ErrDelegation
