@@ -38,6 +38,7 @@ type Config struct {
 	ContextBrowser    ContextBrowseService
 	ContextResolver   ContextResolveService
 	Directory         DirectoryService
+	Groups            GroupsService
 	Identity          IdentityService
 	CLIEnrollment     CLIEnrollmentService
 	WebUI             http.Handler
@@ -63,6 +64,7 @@ func NewHandler(config Config) http.Handler {
 	registerCode(mux, config)
 	registerRetrieval(mux, config)
 	registerDirectory(mux, config)
+	registerGroups(mux, config)
 	registerIdentity(mux, config)
 	registerCLIEnrollment(mux, config)
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "alive"}) })

@@ -35,7 +35,7 @@ func (s *RetrievalStore) authorized(ctx context.Context, p access.Principal, pro
 		return err
 	}
 	var role string
-	err = tx.QueryRow(ctx, `SELECT m.role FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.project_id=$1 AND m.user_id=$2 AND u.enabled FOR SHARE OF m,u`, project, p.UserID).Scan(&role)
+	err = tx.QueryRow(ctx, `SELECT locked_project_role($1,u.id) FROM users u WHERE u.id=$2 AND u.enabled FOR SHARE OF u`, project, p.UserID).Scan(&role)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return access.ErrDenied
 	}
@@ -536,7 +536,7 @@ func (s *RetrievalStore) Get(ctx context.Context, p access.Principal, id string)
 		return result, domain.ErrInvalid
 	}
 	var project string
-	err := s.pool.QueryRow(ctx, `SELECT j.project_id::text FROM retrieval_chunks d JOIN retrieval_jobs j ON j.id=d.job_id JOIN memberships m ON m.project_id=j.project_id AND m.user_id=$2 JOIN users u ON u.id=m.user_id AND u.enabled WHERE d.id=$1`, id, p.UserID).Scan(&project)
+	err := s.pool.QueryRow(ctx, `SELECT j.project_id::text FROM retrieval_chunks d JOIN retrieval_jobs j ON j.id=d.job_id JOIN effective_memberships m ON m.project_id=j.project_id AND m.user_id=$2 JOIN users u ON u.id=m.user_id AND u.enabled WHERE d.id=$1`, id, p.UserID).Scan(&project)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return result, domain.ErrNotFound
 	}

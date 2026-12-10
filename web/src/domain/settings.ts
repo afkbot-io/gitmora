@@ -56,6 +56,8 @@ export interface Member {
   display_name: string;
   enabled: boolean;
   role: string;
+  effective_role?: string;
+  inherited?: boolean;
   version: number;
 }
 export interface StreamStatus {

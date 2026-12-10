@@ -69,7 +69,7 @@ func directoryProjectAuthority(ctx context.Context, tx pgx.Tx, a directoryActor,
 		return access.ErrDenied
 	}
 	var role string
-	e := tx.QueryRow(ctx, `SELECT role FROM memberships WHERE project_id=$1 AND user_id=$2 FOR SHARE`, project, a.principal.UserID).Scan(&role)
+	e := tx.QueryRow(ctx, `SELECT locked_project_role($1,$2)`, project, a.principal.UserID).Scan(&role)
 	if errors.Is(e, pgx.ErrNoRows) {
 		return access.ErrDenied
 	}
@@ -105,7 +105,7 @@ func directoryProjectListAuthority(ctx context.Context, tx pgx.Tx, a directoryAc
 	if a.platform() {
 		rows, err = tx.Query(ctx, `SELECT 'owner' FROM projects WHERE id=ANY($1::uuid[])`, projects)
 	} else {
-		rows, err = tx.Query(ctx, `SELECT role FROM memberships WHERE user_id=$1 AND project_id=ANY($2::uuid[]) FOR SHARE`,
+		rows, err = tx.Query(ctx, `SELECT role FROM effective_memberships WHERE user_id=$1 AND project_id=ANY($2::uuid[])`,
 			a.principal.UserID, projects)
 	}
 	if err != nil {

@@ -16,6 +16,7 @@ import {
   MutationForm,
 } from "./SettingsShared.js";
 import { Empty, ErrorNotice, aborted } from "./shared.js";
+import { ParticipantGroups } from "./ParticipantGroups.js";
 export function ProjectSettings({
   client,
   me,
@@ -160,7 +161,7 @@ export function Members({
       setError(readableError(e));
       return;
     }
-    if (items.some((m) => m.user_id === candidate.id)) {
+    if (items.some((m) => m.user_id === candidate.id && !m.inherited)) {
       setError(translate("Этот пользователь уже в проекте."));
       return;
     }
@@ -192,6 +193,14 @@ export function Members({
         </button>
       </div>
       <ErrorNotice>{error}</ErrorNotice>
+      {canEdit && (
+        <ParticipantGroups
+          key={project.id}
+          client={client}
+          projectId={project.id}
+          onAccessChange={() => void load()}
+        />
+      )}
       <div className="settings-list">
         {items.map((member) => (
           <MemberRow
@@ -273,6 +282,11 @@ function RoleOptions() {
     </>
   );
 }
+function roleLabel(role: string) {
+  if (role === "reader") return translate("Чтение");
+  if (role === "writer") return translate("Участник");
+  return translate("Администратор");
+}
 function MemberRow({
   client,
   project,
@@ -333,8 +347,21 @@ function MemberRow({
         <p className="mono muted text-muted font-mono text-xs wrap-anywhere">
           {member.username ? "@" + member.username : member.user_id}
         </p>
+        {member.inherited && (
+          <p className="text-sm text-muted">{translate("Через группу")}</p>
+        )}
+        {!member.inherited &&
+          member.effective_role &&
+          member.effective_role !== member.role && (
+            <p className="text-sm text-muted">
+              {translate(
+                "С учётом группы · {0}",
+                roleLabel(member.effective_role),
+              )}
+            </p>
+          )}
       </div>
-      {canEdit ? (
+      {canEdit && !member.inherited ? (
         <MutationForm
           pending={action.pending}
           onSubmit={(event) => void change(event)}
@@ -370,7 +397,7 @@ function MemberRow({
           <MutationNotice action={action} />
         </MutationForm>
       ) : (
-        <span>{member.role}</span>
+        <span>{roleLabel(member.effective_role ?? member.role)}</span>
       )}
       {canEdit && removing && (
         <ConfirmAction

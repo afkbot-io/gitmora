@@ -343,14 +343,16 @@ type User struct {
 	DeletedAt   *time.Time `json:"deleted_at,omitempty"`
 }
 
-// Member describes a local grant; its globally monotonic version prevents stale mutations after re-adding it.
+// Member describes project access; only a direct grant has a mutable version.
 type Member struct {
-	Username    string `json:"username,omitempty"`
-	UserID      string `json:"user_id"`
-	DisplayName string `json:"display_name"`
-	Enabled     bool   `json:"enabled"`
-	Role        string `json:"role"`
-	Version     int64  `json:"version"`
+	Username      string `json:"username,omitempty"`
+	UserID        string `json:"user_id"`
+	DisplayName   string `json:"display_name"`
+	Enabled       bool   `json:"enabled"`
+	Role          string `json:"role"`
+	EffectiveRole string `json:"effective_role,omitempty"`
+	Inherited     bool   `json:"inherited,omitempty"`
+	Version       int64  `json:"version"`
 }
 
 // Me describes the current credential/account, without granting project content from operator status.
