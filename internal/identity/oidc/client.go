@@ -152,7 +152,7 @@ func (c *Client) metadata(ctx context.Context) (oauth2.Config, *core.Provider, e
 	if c.config.AuthStyle == "post" {
 		style = oauth2.AuthStyleInParams
 	}
-	oauth := oauth2.Config{ClientID: c.config.ClientID, ClientSecret: c.secret, RedirectURL: c.config.Callback(), Scopes: []string{core.ScopeOpenID, "profile"}, Endpoint: oauth2.Endpoint{AuthURL: metadata.AuthURL, TokenURL: metadata.TokenURL, AuthStyle: style}}
+	oauth := oauth2.Config{ClientID: c.config.ClientID, ClientSecret: c.secret, RedirectURL: c.config.Callback(), Scopes: []string{core.ScopeOpenID, "profile", "email"}, Endpoint: oauth2.Endpoint{AuthURL: metadata.AuthURL, TokenURL: metadata.TokenURL, AuthStyle: style}}
 	c.provider = provider
 	c.oauth = oauth
 	c.until = time.Now().Add(5 * time.Minute)
@@ -255,5 +255,11 @@ func (c *Client) Exchange(ctx context.Context, code, verifier, nonce string) (do
 	if name == "" {
 		name = verified.Subject
 	}
-	return domain.Identity{Issuer: verified.Issuer, Subject: verified.Subject, DisplayName: name, Username: profile.Username}, nil
+	identity := domain.Identity{Issuer: verified.Issuer, Subject: verified.Subject, DisplayName: name, Username: profile.Username}
+	var verifiedEmail bool
+	var email string
+	if json.Unmarshal(fields["email_verified"], &verifiedEmail) == nil && verifiedEmail && json.Unmarshal(fields["email"], &email) == nil {
+		identity.VerifiedEmail, _ = domain.LoginEmail(email)
+	}
+	return identity, nil
 }

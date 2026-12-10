@@ -121,7 +121,9 @@ try {
     .inputValue();
   assert.equal(await status(child), 200);
   await page.getByRole("button", { name: "Выйти", exact: true }).click();
-  await page.getByRole("link", { name: "Войти", exact: true }).waitFor();
+  await page
+    .getByRole("link", { name: "Войти через Keycloak", exact: true })
+    .waitFor();
   assert.equal(await status(child), 401);
   await signInAs(page, fixture);
   await clickUI(page, "Личные настройки");

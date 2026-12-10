@@ -18,7 +18,10 @@ func TestRegistrationCreatesOnlyNewExactIdentityWithoutProjectOrOperatorAuthorit
 	if e := s.ActivatePolicy(ctx, config.Fingerprint(), true); e != nil {
 		t.Fatal(e)
 	}
-	who := domain.Identity{Issuer: config.Issuer, Subject: "new-exact-provider-subject", DisplayName: "New engineer"}
+	who := domain.Identity{
+		Issuer: config.Issuer, Subject: "new-exact-provider-subject", DisplayName: "New engineer",
+		VerifiedEmail: "Engineer@Example.test",
+	}
 	b, e := s.Register(ctx, who, config.Fingerprint())
 	if e != nil || b.UserID == "" {
 		t.Fatal(b, e)
@@ -26,6 +29,12 @@ func TestRegistrationCreatesOnlyNewExactIdentityWithoutProjectOrOperatorAuthorit
 	again, e := s.Register(ctx, who, config.Fingerprint())
 	if e != nil || again.ID != b.ID || again.UserID != b.UserID {
 		t.Fatal("duplicate account", again, e)
+	}
+	conflicting := who
+	conflicting.Subject = "different-provider-subject"
+	conflicting.VerifiedEmail = "engineer@example.test"
+	if _, e = s.Register(ctx, conflicting, config.Fingerprint()); !errors.Is(e, domain.ErrLogin) {
+		t.Fatal("verified email was allowed to create a second account", e)
 	}
 	if count(t, pool, "users") != 3 || count(t, pool, "memberships") != 2 || count(t, pool, "directory_operators") != 0 {
 		t.Fatal("signup gained implicit authority")

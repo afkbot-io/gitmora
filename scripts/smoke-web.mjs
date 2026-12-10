@@ -1,6 +1,6 @@
 import { auditUI } from "./audit-ui.mjs";
 import { signInAs, clickUI } from "./browser-auth.mjs";
-/** Regression exercise against real application processes; no mocked successful API responses. */
+/** Regression exercise against real application processes and alternate sign-in configurations. */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
@@ -78,6 +78,46 @@ async function search(text) {
   return result.json();
 }
 try {
+  await page.route("**/v1/auth/config", (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        oidc_enabled: true,
+        password_enabled: true,
+        registration_enabled: true,
+      },
+    }),
+  );
+  await page.goto(fixture.url);
+  const providerLink = page.getByRole("link", {
+    name: "Войти через Keycloak",
+    exact: true,
+  });
+  await visible(providerLink);
+  assert.match(
+    (await providerLink.getAttribute("class")) ?? "",
+    /\bprimary\b.*\baction-link\b/,
+  );
+  assert.equal(
+    await page.locator('input[autocomplete="current-password"]').count(),
+    0,
+  );
+  assert.equal(
+    await page.getByRole("link", { name: "Создать аккаунт" }).count(),
+    0,
+  );
+  await page.unroute("**/v1/auth/config");
+  await page.route("**/v1/auth/config", (route) =>
+    route.fulfill({
+      json: { enabled: true, oidc_enabled: false, password_enabled: true },
+    }),
+  );
+  await page.goto(fixture.url);
+  await visible(page.getByLabel("Email или логин", { exact: true }));
+  await visible(page.getByLabel("Пароль", { exact: true }));
+  await visible(page.getByRole("button", { name: "Войти", exact: true }));
+  assert.equal(await providerLink.count(), 0);
+  await page.unroute("**/v1/auth/config");
   await page.goto(fixture.url);
   await visible(
     page.getByRole("heading", { name: "История разработки под рукой." }),
@@ -87,7 +127,9 @@ try {
     path: output + "/workgraph-login.png",
     fullPage: true,
   });
-  await page.getByRole("link", { name: "Войти" }).click();
+  await page
+    .getByRole("link", { name: "Войти через Keycloak", exact: true })
+    .click();
   await visible(page.getByRole("searchbox"));
   assert.equal(
     await page
@@ -239,7 +281,9 @@ try {
     page.getByRole("heading", { name: "История разработки под рукой." }),
   );
   await page.reload();
-  await visible(page.getByRole("link", { name: "Войти", exact: true }));
+  await visible(
+    page.getByRole("link", { name: "Войти через Keycloak", exact: true }),
+  );
   assert.equal(await page.locator("#token").count(), 0);
   assert.equal(
     await page.getByRole("searchbox").count(),
@@ -298,13 +342,17 @@ try {
   assert.deepEqual(storage.session, []);
   assert(!storage.url.includes(fixture.admin));
   await page.getByRole("button", { name: "Выйти", exact: true }).click();
-  await visible(page.getByRole("link", { name: "Войти", exact: true }));
+  await visible(
+    page.getByRole("link", { name: "Войти через Keycloak", exact: true }),
+  );
   const restored = await fetch(fixture.issuer + "/control", {
     method: "POST",
     body: JSON.stringify({ mode: "good", subject: "subject-reader" }),
   });
   assert.ok(restored.ok);
-  await page.getByRole("link", { name: "Войти", exact: true }).click();
+  await page
+    .getByRole("link", { name: "Войти через Keycloak", exact: true })
+    .click();
   await visible(page.getByRole("searchbox"));
   await search("refreshToken");
   await call(

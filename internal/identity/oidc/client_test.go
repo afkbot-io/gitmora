@@ -62,6 +62,12 @@ func TestRealSignedOIDCCodeExchangeRejectsInvalidClaims(t *testing.T) {
 			case "azp":
 				claims["aud"] = []string{"workgraph", "other"}
 				claims["azp"] = "other"
+			case "verified_email", "unverified_email":
+				claims["email"] = "Engineer@Example.test"
+				claims["email_verified"] = mode == "verified_email"
+			case "malformed_email_verification":
+				claims["email"] = "Engineer@Example.test"
+				claims["email_verified"] = "true"
 			case "service_access":
 				claims["service_roles"] = []string{"access"}
 			case "wrong_service_role":
@@ -113,6 +119,18 @@ func TestRealSignedOIDCCodeExchangeRejectsInvalidClaims(t *testing.T) {
 	identity, e := client.Exchange(context.Background(), "fixture-code", verifier, nonce)
 	if e != nil || identity.Subject != "subject-1" || identity.Issuer != base {
 		t.Fatal(identity, e)
+	}
+	mode = "verified_email"
+	identity, e = client.Exchange(context.Background(), "fixture-code", verifier, nonce)
+	if e != nil || identity.VerifiedEmail != "engineer@example.test" || identity.Subject != "subject-1" {
+		t.Fatal("verified email was not kept separately from the subject", identity, e)
+	}
+	for _, input := range []string{"unverified_email", "malformed_email_verification"} {
+		mode = input
+		identity, e = client.Exchange(context.Background(), "fixture-code", verifier, nonce)
+		if e != nil || identity.VerifiedEmail != "" || identity.Subject != "subject-1" {
+			t.Fatal("unverified email was accepted", identity, e)
+		}
 	}
 	for _, bad := range []string{"nonce", "issuer", "audience", "expired", "future", "azp", "nbf", "signature", "oversized_jwk"} {
 		t.Run(bad, func(t *testing.T) {

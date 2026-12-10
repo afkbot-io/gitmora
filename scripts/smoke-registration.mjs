@@ -118,7 +118,9 @@ try {
   const denied = await fetch(fixture.url + "/v1/auth/register");
   assert.equal(denied.status, 403);
   await p.getByLabel("Язык", { exact: true }).selectOption("en");
-  await p.getByRole("link", { name: "Sign in", exact: true }).click();
+  await p
+    .getByRole("link", { name: "Sign in with Keycloak", exact: true })
+    .click();
   await p.locator("#username").waitFor();
   assert.equal(await p.locator("html").getAttribute("lang"), "en");
   await p
@@ -189,6 +191,10 @@ try {
   await signup.goto(fixture.url);
   await signup.getByLabel("Язык", { exact: true }).selectOption("en");
   await signup
+    .getByRole("link", { name: "Sign in with Keycloak", exact: true })
+    .click();
+  await signup
+    .locator("#kc-registration")
     .getByRole("link", { name: "Create account", exact: true })
     .click();
   await signup.locator("#kc-register-form").waitFor();
@@ -216,6 +222,18 @@ try {
     return r.status;
   }, fixture.project);
   assert.equal(leaked, 403);
+  const emailLogin = await pageFor();
+  await emailLogin.goto(fixture.url);
+  await emailLogin
+    .getByRole("link", { name: "Войти через Keycloak", exact: true })
+    .click();
+  await emailLogin.locator("#username").fill(username + "@example.invalid");
+  await emailLogin.locator("#password").fill("synthetic-signup-password-2026");
+  await emailLogin.locator("#kc-login").click();
+  await emailLogin.waitForURL(fixture.url + "/");
+  const emailAccount = await me(emailLogin);
+  assert.equal(emailAccount.status, 200);
+  assert.equal(emailAccount.body.user.id, created.body.user.id);
   const pending = await pageFor();
   await pending.goto(fixture.url + "/v1/auth/register");
   await pending.locator("#kc-register-form").waitFor();
@@ -255,7 +273,7 @@ try {
   assert.equal((await fetch(fixture.url + "/v1/auth/register")).status, 403);
   assert.deepEqual(faults, []);
   console.log(
-    "Actual Keycloak/PostgreSQL: hidden-password operator creation with signup disabled; password error/recovery; same-origin Tailwind login/registration; exact-subject account without project/operator rights; runtime env disable and stale form rejection passed.",
+    "Actual Keycloak/PostgreSQL: hidden-password operator creation with signup disabled; password error/recovery; same-origin Tailwind login/registration; email relogin keeps the same subject and local rights; runtime env disable and stale form rejection passed.",
   );
 } finally {
   for (const c of contexts) await c.close();

@@ -60,10 +60,17 @@ func TestIdentityBindingIsExplicitImmutableAndDisablingClosesSessions(t *testing
 	if e != nil {
 		t.Fatal(e)
 	}
-	seed := domain.SessionSeed{ID: "99999999-9999-4999-8999-999999999999", CookieHash: domain.SecretHash(domain.SessionPrefix, cookie), CSRFHash: domain.SecretHash(domain.CSRFPrefix, csrf), Configuration: cfg.Fingerprint(), Binding: binding, Credential: record.Record}
+	seed := domain.SessionSeed{VerifiedEmail: "first-login@example.test", ID: "99999999-9999-4999-8999-999999999999", CookieHash: domain.SecretHash(domain.SessionPrefix, cookie), CSRFHash: domain.SecretHash(domain.CSRFPrefix, csrf), Configuration: cfg.Fingerprint(), Binding: binding, Credential: record.Record}
 	session, e := store.OpenSession(ctx, seed)
 	if e != nil || session.Principal.UserID != reader {
 		t.Fatal(session, e)
+	}
+	var loginEmail string
+	if e = pool.QueryRow(ctx, "SELECT email FROM identity_login_emails WHERE user_id=$1", reader).Scan(&loginEmail); e != nil || loginEmail != seed.VerifiedEmail {
+		t.Fatal("verified email was not assigned to the exact bound user", loginEmail, e)
+	}
+	if count(t, pool, "users") != 2 || count(t, pool, "memberships") != 2 {
+		t.Fatal("first login changed accounts or project roles")
 	}
 	got, e := store.Session(ctx, seed.CookieHash, cfg.Fingerprint())
 	if e != nil || got.Principal.TokenID != record.Record.ID {

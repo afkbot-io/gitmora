@@ -38,6 +38,12 @@ func TestLocalPasswordSessionIssuesProjectScopedMCPKey(t *testing.T) {
 	if err = store.SetLocalPassword(ctx, subject, pass); err != nil {
 		t.Fatal(err)
 	}
+	if err = store.SetLoginEmail(ctx, subject, "Agent@Example.test"); err != nil {
+		t.Fatal(err)
+	}
+	if err = store.SetLoginEmail(ctx, reader, "agent@example.test"); !errors.Is(err, identity.ErrConflict) {
+		t.Fatal("login email was assigned to a second account", err)
+	}
 	service := identityapp.NewService(store, nil, cfg, time.Now)
 	if _, _, err = service.Start(ctx); !errors.Is(err, identity.ErrProvider) {
 		t.Fatal("external login unexpectedly started", err)
@@ -45,7 +51,14 @@ func TestLocalPasswordSessionIssuesProjectScopedMCPKey(t *testing.T) {
 	if _, err = service.FinishPassword(ctx, "team-agent", "incorrect-password", ""); !errors.Is(err, identity.ErrLogin) {
 		t.Fatal("invalid password accepted", err)
 	}
-	login, err := service.FinishPassword(ctx, "team-agent", string(pass), "")
+	legacyLogin, err := service.FinishPassword(ctx, "team-agent", string(pass), "")
+	if err != nil || legacyLogin.Session.Principal.UserID != subject {
+		t.Fatal("existing username login was lost", err)
+	}
+	if _, err = service.FinishPassword(ctx, "agent@example.test", "incorrect-password", ""); !errors.Is(err, identity.ErrLogin) {
+		t.Fatal("invalid password for an email accepted", err)
+	}
+	login, err := service.FinishPassword(ctx, " AGENT@EXAMPLE.TEST ", string(pass), "")
 	if err != nil {
 		t.Fatal(err)
 	}

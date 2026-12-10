@@ -152,7 +152,7 @@ func (s *Service) finish(ctx context.Context, state, browser, code, oldCookie st
 			}
 		}
 	}
-	return s.openSession(ctx, binding, identity.Username, oldCookie)
+	return s.openSession(ctx, binding, identity, oldCookie)
 }
 
 type localPasswordStore interface {
@@ -169,10 +169,10 @@ func (s *Service) FinishPassword(ctx context.Context, username, password, oldCoo
 	if err != nil {
 		return domain.Login{}, err
 	}
-	return s.openSession(ctx, binding, "", oldCookie)
+	return s.openSession(ctx, binding, domain.Identity{}, oldCookie)
 }
 
-func (s *Service) openSession(ctx context.Context, binding domain.Binding, username, oldCookie string) (domain.Login, error) {
+func (s *Service) openSession(ctx context.Context, binding domain.Binding, identity domain.Identity, oldCookie string) (domain.Login, error) {
 	cookie, e := domain.NewSecret(domain.SessionPrefix)
 	if e != nil {
 		return domain.Login{}, e
@@ -189,7 +189,7 @@ func (s *Service) openSession(ctx context.Context, binding domain.Binding, usern
 	if e != nil {
 		return domain.Login{}, e
 	}
-	session, e := s.store.OpenSession(ctx, domain.SessionSeed{Username: username, ID: id, CookieHash: domain.SecretHash(domain.SessionPrefix, cookie), CSRFHash: domain.SecretHash(domain.CSRFPrefix, csrf), Configuration: s.config.Fingerprint(), Binding: binding, Credential: issued.Record, OldCookieHash: domain.SecretHash(domain.SessionPrefix, oldCookie)})
+	session, e := s.store.OpenSession(ctx, domain.SessionSeed{Username: identity.Username, VerifiedEmail: identity.VerifiedEmail, ID: id, CookieHash: domain.SecretHash(domain.SessionPrefix, cookie), CSRFHash: domain.SecretHash(domain.CSRFPrefix, csrf), Configuration: s.config.Fingerprint(), Binding: binding, Credential: issued.Record, OldCookieHash: domain.SecretHash(domain.SessionPrefix, oldCookie)})
 	if e != nil {
 		return domain.Login{}, e
 	}

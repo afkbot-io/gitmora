@@ -23,10 +23,32 @@ import (
 )
 
 func usersCommand(parent context.Context, args []string, out io.Writer) error {
-	const usage = "Usage: gitmorad users create --directory <private identity directory> --username <login> --name <display name> [--installation <application state directory>] [--subject <existing provider UUID>]\nLocal password: gitmorad users set-local-password --user <existing user UUID>\nRequires database-owner configuration; password is entered twice without echo. No project/operator rights are granted."
+	const usage = "Usage: gitmorad users create --directory <private identity directory> --username <login> --name <display name> [--installation <application state directory>] [--subject <existing provider UUID>]\nLogin email: gitmorad users set-login-email --user <existing user UUID> --email <address>\nLocal password: gitmorad users set-local-password --user <existing user UUID>\nRequires database-owner configuration; password is entered twice without echo. No project/operator rights are granted."
 	if len(args) == 0 || args[0] == "--help" {
 		_, e := fmt.Fprintln(out, usage)
 		return e
+	}
+	if args[0] == "set-login-email" {
+		flags := flag.NewFlagSet("users set-login-email", flag.ContinueOnError)
+		user := flags.String("user", "", "UUID of the existing local user")
+		email := flags.String("email", "", "Email address for local authentication")
+		if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 || !identifier.Valid(*user) {
+			return identity.ErrInvalid
+		}
+		if _, err := identity.LoginEmail(*email); err != nil {
+			return err
+		}
+		ctx, cancel := context.WithTimeout(parent, 20*time.Second)
+		defer cancel()
+		pool, err := usersDatabase(ctx)
+		if err != nil {
+			return err
+		}
+		defer pool.Close()
+		if err = postgres.NewIdentityStore(pool).SetLoginEmail(ctx, *user, *email); err != nil {
+			return err
+		}
+		return json.NewEncoder(out).Encode(map[string]string{"status": "login_email_set", "user_id": *user})
 	}
 	if args[0] == "set-local-password" {
 		flags := flag.NewFlagSet("users set-local-password", flag.ContinueOnError)

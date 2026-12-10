@@ -3,6 +3,7 @@ package postgres
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"golang.org/x/crypto/bcrypt"
@@ -13,17 +14,22 @@ import (
 
 var dummyLocalPasswordHash, _ = bcrypt.GenerateFromPassword([]byte("gitmora-local-invalid-user"), bcrypt.DefaultCost)
 
-// VerifyLocalPassword verifies a local handle and password without selecting an OIDC identity.
-func (s *IdentityStore) VerifyLocalPassword(ctx context.Context, username, password string) (domain.Binding, error) {
-	name, err := directory.Username(username)
+// VerifyLocalPassword проверяет email или прежний логин и пароль локальной учётной записи.
+func (s *IdentityStore) VerifyLocalPassword(ctx context.Context, login, password string) (domain.Binding, error) {
+	name, err := directory.Username(login)
+	if strings.Contains(strings.TrimPrefix(strings.TrimSpace(login), "@"), "@") {
+		name, err = domain.LoginEmail(login)
+	}
 	if err != nil || len(password) < 1 || len(password) > 72 {
 		return domain.Binding{}, domain.ErrLogin
 	}
 	if err = s.countLocalAttempt(ctx, domain.Hash([]byte(name))); err != nil {
 		return domain.Binding{}, err
 	}
+	// Адреса и прежние логины не пересекаются. Оба поиска используют уникальные индексы.
+	const loginUser = `(SELECT user_id FROM identity_login_emails WHERE email=$1 UNION ALL SELECT user_id FROM user_handles WHERE username=$1)`
 	var hashed string
-	err = s.pool.QueryRow(ctx, "SELECT p.password_hash FROM identity_local_passwords p JOIN users u ON u.id=p.user_id AND u.enabled AND u.deleted_at IS NULL JOIN user_handles h ON h.user_id=u.id WHERE h.username=$1", name).Scan(&hashed)
+	err = s.pool.QueryRow(ctx, "SELECT p.password_hash FROM identity_local_passwords p JOIN users u ON u.id=p.user_id AND u.enabled AND u.deleted_at IS NULL WHERE p.user_id="+loginUser, name).Scan(&hashed)
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return domain.Binding{}, err
 	}
@@ -35,7 +41,7 @@ func (s *IdentityStore) VerifyLocalPassword(ctx context.Context, username, passw
 		return domain.Binding{}, domain.ErrLogin
 	}
 	binding, err := scanIdentityBinding(s.pool.QueryRow(ctx,
-		"SELECT "+identityBindingColumns+" FROM identity_bindings b JOIN users u ON u.id=b.user_id AND u.enabled AND u.deleted_at IS NULL JOIN user_handles h ON h.user_id=u.id JOIN identity_local_passwords p ON p.user_id=u.id WHERE h.username=$1 AND b.issuer=$2 AND b.subject=u.id::text AND b.enabled AND p.password_hash=$3",
+		"SELECT "+identityBindingColumns+" FROM identity_bindings b JOIN users u ON u.id=b.user_id AND u.enabled AND u.deleted_at IS NULL JOIN identity_local_passwords p ON p.user_id=u.id WHERE p.user_id="+loginUser+" AND b.issuer=$2 AND b.subject=u.id::text AND b.enabled AND p.password_hash=$3",
 		name, domain.LocalPasswordIssuer, hashed))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Binding{}, domain.ErrLogin
@@ -71,7 +77,33 @@ func (s *IdentityStore) countLocalAttempt(ctx context.Context, key string) error
 	return nil
 }
 
-// SetLocalPassword is an offline operator operation for an existing user and login handle.
+// SetLoginEmail назначает адрес существующему пользователю без смены пароля, прав или привязок.
+func (s *IdentityStore) SetLoginEmail(ctx context.Context, user, rawEmail string) error {
+	email, err := domain.LoginEmail(rawEmail)
+	if err != nil || !identifier.Valid(user) {
+		return domain.ErrInvalid
+	}
+	tx, err := s.pool.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if err = directoryLock(ctx, tx); err != nil {
+		return err
+	}
+	tag, err := tx.Exec(ctx, `INSERT INTO identity_login_emails(user_id,email)
+		SELECT id,$2 FROM users WHERE id=$1 AND enabled AND deleted_at IS NULL
+		ON CONFLICT(user_id) DO UPDATE SET email=EXCLUDED.email`, user, email)
+	if err != nil {
+		return identityWriteError(err)
+	}
+	if tag.RowsAffected() != 1 {
+		return domain.ErrLogin
+	}
+	return tx.Commit(ctx)
+}
+
+// SetLocalPassword назначает пароль существующему пользователю с email или прежним логином.
 func (s *IdentityStore) SetLocalPassword(ctx context.Context, user string, password []byte) error {
 	if !identifier.Valid(user) || len(password) < 12 || len(password) > 72 {
 		return domain.ErrInvalid
@@ -93,7 +125,7 @@ func (s *IdentityStore) SetLocalPassword(ctx context.Context, user string, passw
 		return err
 	}
 	var found bool
-	err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM users u JOIN user_handles h ON h.user_id=u.id WHERE u.id=$1 AND u.enabled AND u.deleted_at IS NULL)", user).Scan(&found)
+	err = tx.QueryRow(ctx, "SELECT EXISTS(SELECT 1 FROM users u WHERE u.id=$1 AND u.enabled AND u.deleted_at IS NULL AND (EXISTS(SELECT 1 FROM user_handles h WHERE h.user_id=u.id) OR EXISTS(SELECT 1 FROM identity_login_emails e WHERE e.user_id=u.id)))", user).Scan(&found)
 	if err != nil {
 		return err
 	}

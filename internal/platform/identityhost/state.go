@@ -229,7 +229,7 @@ func Create(ctx context.Context, root, compose string, p Profile) (Installation,
 	realm := map[string]any{
 		"id": i.RealmID, "realm": p.Realm, "enabled": true, "sslRequired": ssl,
 		"registrationAllowed": false, "resetPasswordAllowed": false, "passwordPolicy": "length(12)",
-		"loginWithEmailAllowed": false, "rememberMe": false,
+		"loginWithEmailAllowed": true, "rememberMe": false,
 		"bruteForceProtected": true, "failureFactor": 5,
 		"waitIncrementSeconds": 60, "maxFailureWaitSeconds": 300,
 		"eventsEnabled": true, "adminEventsEnabled": true, "adminEventsDetailsEnabled": false,

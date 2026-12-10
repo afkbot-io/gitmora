@@ -328,6 +328,11 @@ func (s *IdentityStore) OpenSession(ctx context.Context, seed domain.SessionSeed
 			return domain.Session{}, e
 		}
 	}
+	if email, err := domain.LoginEmail(seed.VerifiedEmail); err == nil {
+		if _, e = tx.Exec(ctx, `INSERT INTO identity_login_emails(user_id,email) VALUES($1,$2) ON CONFLICT DO NOTHING`, b.UserID, email); e != nil {
+			return domain.Session{}, e
+		}
+	}
 	if seed.OldCookieHash != "" {
 		var old domain.Session
 		e = tx.QueryRow(ctx, `SELECT id::text,user_id::text,token_id::text FROM identity_sessions WHERE cookie_hash=$1`, seed.OldCookieHash).Scan(&old.ID, &old.Principal.UserID, &old.Principal.TokenID)
