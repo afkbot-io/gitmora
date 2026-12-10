@@ -58,8 +58,10 @@ export function App() {
       }
       authenticated.current = false;
     };
+    // A missing session clears the authenticated client's pending requests.
+    const publicClient = new ApiClient();
     void Promise.allSettled([
-      client.request<AuthConfig>(
+      publicClient.request<AuthConfig>(
         "/v1/auth/config",
         undefined,
         controller.signal,

@@ -26,6 +26,20 @@ async function issue(name) {
     .click();
 }
 try {
+  const loggedOut = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/v1/me" &&
+      response.status() === 401,
+  );
+  await page.route(
+    "**/v1/auth/config",
+    async (route) => {
+      const config = await route.fetch();
+      await loggedOut;
+      await route.fulfill({ response: config });
+    },
+    { times: 1 },
+  );
   await signInAs(page, fixture);
   await clickUI(page, "Личные настройки");
   await page.getByText("Ключи для автоматизации", { exact: true }).click();
