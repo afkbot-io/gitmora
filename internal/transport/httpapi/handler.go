@@ -38,6 +38,7 @@ type Config struct {
 	ContextBrowser    ContextBrowseService
 	ContextResolver   ContextResolveService
 	Directory         DirectoryService
+	Groups            GroupsService
 	Identity          IdentityService
 	CLIEnrollment     CLIEnrollmentService
 	WebUI             http.Handler
@@ -63,6 +64,7 @@ func NewHandler(config Config) http.Handler {
 	registerCode(mux, config)
 	registerRetrieval(mux, config)
 	registerDirectory(mux, config)
+	registerGroups(mux, config)
 	registerIdentity(mux, config)
 	registerCLIEnrollment(mux, config)
 	mux.HandleFunc("GET /health/live", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, map[string]string{"status": "alive"}) })
@@ -209,6 +211,8 @@ func mapError(w http.ResponseWriter, err error) {
 		writeError(w, 403, "forbidden", "Access denied")
 	case errors.Is(err, application.ErrNotFound):
 		writeError(w, 404, "not_found", "Capture not found")
+	case errors.Is(err, application.ErrRetired):
+		writeError(w, 409, "capture_retired", "Capture was removed by the repository retention policy")
 	case errors.Is(err, application.ErrConflict):
 		writeError(w, 409, "conflict", "Capture identity conflicts with stored evidence")
 	case errors.Is(err, domain.ErrInvalid):

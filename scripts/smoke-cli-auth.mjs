@@ -178,10 +178,14 @@ try {
     console.log(JSON.stringify({ native_release: observed }));
   }
   await page.goto(fixture.url);
-  await page.getByRole("link", { name: "Войти", exact: true }).click();
+  await page
+    .getByRole("link", { name: "Войти через Keycloak", exact: true })
+    .click();
   if (fixture.keycloak) {
     await keycloakLogin();
-    await page.getByRole("link", { name: "Войти", exact: true }).waitFor();
+    await page
+      .getByRole("link", { name: "Войти через Keycloak", exact: true })
+      .waitFor();
     const denied = await context.request.get(fixture.url + "/v1/auth/session");
     assert(
       denied.status() === 401,
@@ -194,7 +198,9 @@ try {
       subject: fixture.keycloak.subject,
     });
     assert(bound.status === 201, "Explicit actual-provider binding failed");
-    await page.getByRole("link", { name: "Войти", exact: true }).click();
+    await page
+      .getByRole("link", { name: "Войти через Keycloak", exact: true })
+      .click();
   }
   await page.locator(".sidebar").waitFor();
   if (fixture.same_origin) {
@@ -381,7 +387,9 @@ try {
     .getByRole("button", { name: "Вернуться в Gitmora", exact: true })
     .click();
   await page.getByRole("button", { name: "Выйти", exact: true }).click();
-  await page.getByRole("link", { name: "Войти", exact: true }).waitFor();
+  await page
+    .getByRole("link", { name: "Войти через Keycloak", exact: true })
+    .waitFor();
   if (fixture.native) {
     assert(
       (await cli(["auth", "status", "--server", fixture.url])).state ===

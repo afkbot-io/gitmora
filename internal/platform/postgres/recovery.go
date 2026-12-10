@@ -138,7 +138,11 @@ func (s *RecoveryStore) Quarantine(ctx context.Context, input domain.Plan) (rece
 	if receipt.Counts.Operators, e = change(`INSERT INTO recovery_operators(recovery_id,user_id)SELECT $1,user_id FROM directory_operators`, plan.ID); e != nil {
 		return receipt, e
 	}
-	for _, query := range []string{`DELETE FROM memberships`, `DELETE FROM directory_operators`, `UPDATE projects SET version=nextval('directory_revision')`} {
+	if _, e = change(`INSERT INTO recovery_project_group_access(recovery_id,project_id,group_id,role)
+ SELECT $1,project_id,group_id,role FROM project_group_access`, plan.ID); e != nil {
+		return receipt, e
+	}
+	for _, query := range []string{`DELETE FROM project_group_access`, `DELETE FROM memberships`, `DELETE FROM directory_operators`, `UPDATE projects SET version=nextval('directory_revision')`} {
 		if _, e = tx.Exec(ctx, query); e != nil {
 			return receipt, e
 		}

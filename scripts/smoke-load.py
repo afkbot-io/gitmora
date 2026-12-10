@@ -36,6 +36,7 @@ def main() -> None:
     parser.add_argument("--clients", type=int, nargs="+", default=[1, 10, 25, 50])
     parser.add_argument("--output", type=Path)
     parser.add_argument("--database-pool-max", type=int, default=8)
+    parser.add_argument("--distinct-content", action="store_true", help="Vary indexed text by session while keeping a shared query term")
     args = parser.parse_args()
     assert 50 <= args.sessions <= 5000 and 2 <= args.seconds <= 60
     assert args.clients and all(1 <= n <= 50 for n in args.clients)
@@ -125,11 +126,15 @@ def main() -> None:
 
         sessions = [str(uuid.uuid4()) for _ in range(args.sessions)]
         marker = "gitmoraLoad" + uuid.uuid4().hex[:12]
-        content = (
-            marker
-            + " retry commit evidence queue exact source. "
-            + "Контекст разработки. 🧪\n"
-        ) * 32
+        texts = {
+            session: (
+                marker
+                + " retry commit evidence queue exact source. "
+                + (" task" + session.replace("-", "")[:12] + " " if args.distinct_content else "")
+                + "Контекст разработки. 🧪\n"
+            ) * 32
+            for session in sessions
+        }
         snapshots = [
             dict(
                 schema_version=1,
@@ -139,8 +144,8 @@ def main() -> None:
                 started_at="2026-11-01T00:00:00Z",
                 agent=dict(name="load-fixture", model="synthetic-no-model"),
                 messages=[
-                    dict(role="user", text=content),
-                    dict(role="assistant", text=content),
+                    dict(role="user", text=texts[session]),
+                    dict(role="assistant", text=texts[session]),
                 ],
                 files=["src/queue.go"],
                 commits=["a" * 40],
@@ -311,7 +316,7 @@ def main() -> None:
                                 value["source"]["digest"]
                                 == evidence["source"]["digest"]
                                 and value["content"]
-                                == content[value["start"] : value["end"]]
+                                == texts[evidence["source"]["session_id"]][value["start"] : value["end"]]
                             )
                         else:
                             assert (
@@ -392,6 +397,7 @@ def main() -> None:
                 sessions=args.sessions,
                 indexed_chunks=rows,
                 actors=actor_count,
+                distinct_content=args.distinct_content,
                 canonical_bytes=sum(len(json.dumps(s).encode()) for s in snapshots),
             ),
             phases=phases,

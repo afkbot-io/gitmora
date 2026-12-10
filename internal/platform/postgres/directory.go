@@ -78,7 +78,7 @@ func (s *DirectoryStore) Projects(ctx context.Context, p access.Principal, c dom
 		return domain.Page[domain.Project]{}, e
 	}
 	return directoryRead(ctx, s.pool, p, true, func(tx pgx.Tx, a directoryActor) (domain.Page[domain.Project], error) {
-		rows, e := tx.Query(ctx, `SELECT p.id::text,p.name,p.version,COALESCE(m.role,''),p.created_at FROM projects p LEFT JOIN memberships m ON m.project_id=p.id AND m.user_id=$1 WHERE($2 OR m.user_id IS NOT NULL)AND($3='' OR p.id>NULLIF($3,'')::uuid)ORDER BY p.id LIMIT $4`, p.UserID, a.platform(), c.AfterID, c.Limit+1)
+		rows, e := tx.Query(ctx, `SELECT p.id::text,p.name,p.version,COALESCE(m.role,''),p.created_at FROM projects p LEFT JOIN effective_memberships m ON m.project_id=p.id AND m.user_id=$1 WHERE($2 OR m.user_id IS NOT NULL)AND($3='' OR p.id>NULLIF($3,'')::uuid)ORDER BY p.id LIMIT $4`, p.UserID, a.platform(), c.AfterID, c.Limit+1)
 		if e != nil {
 			return domain.Page[domain.Project]{}, e
 		}
@@ -100,7 +100,7 @@ func (s *DirectoryStore) Project(ctx context.Context, p access.Principal, id str
 			return domain.Project{}, e
 		}
 		var v domain.Project
-		e := tx.QueryRow(ctx, `SELECT p.id::text,p.name,p.version,COALESCE(m.role,''),p.created_at FROM projects p LEFT JOIN memberships m ON m.project_id=p.id AND m.user_id=$2 WHERE p.id=$1`, id, p.UserID).Scan(&v.ID, &v.Name, &v.Version, &v.Role, &v.CreatedAt)
+		e := tx.QueryRow(ctx, `SELECT p.id::text,p.name,p.version,COALESCE(m.role,''),p.created_at FROM projects p LEFT JOIN effective_memberships m ON m.project_id=p.id AND m.user_id=$2 WHERE p.id=$1`, id, p.UserID).Scan(&v.ID, &v.Name, &v.Version, &v.Role, &v.CreatedAt)
 		return v, directoryNoRows(e)
 	})
 }
@@ -154,7 +154,7 @@ func (s *DirectoryStore) Repository(ctx context.Context, p access.Principal, id 
 	}
 	return directoryRead(ctx, s.pool, p, true, func(tx pgx.Tx, a directoryActor) (domain.Repository, error) {
 		var v domain.Repository
-		e := tx.QueryRow(ctx, `SELECT `+directoryRepoColumns+` FROM repositories r WHERE r.id=$1 AND($2 OR EXISTS(SELECT 1 FROM memberships m WHERE m.project_id=r.project_id AND m.user_id=$3))`, id, a.platform(), p.UserID).Scan(&v.ID, &v.ProjectID, &v.Name, &v.GitLabURL, &v.GitLabProjectID, &v.Version, &v.CreatedAt, &v.Provider)
+		e := tx.QueryRow(ctx, `SELECT `+directoryRepoColumns+` FROM repositories r WHERE r.id=$1 AND($2 OR EXISTS(SELECT 1 FROM effective_memberships m WHERE m.project_id=r.project_id AND m.user_id=$3))`, id, a.platform(), p.UserID).Scan(&v.ID, &v.ProjectID, &v.Name, &v.GitLabURL, &v.GitLabProjectID, &v.Version, &v.CreatedAt, &v.Provider)
 		if e != nil {
 			return v, directoryNoRows(e)
 		}
@@ -173,7 +173,13 @@ func (s *DirectoryStore) Members(ctx context.Context, p access.Principal, projec
 		if e := directoryProjectAuthority(ctx, tx, a, project, false); e != nil {
 			return domain.Page[domain.Member]{}, e
 		}
-		rows, e := tx.Query(ctx, `SELECT m.user_id::text,u.display_name,COALESCE((SELECT username FROM user_handles h WHERE h.user_id=u.id),''),u.enabled,m.role,m.version FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.project_id=$1 AND($2='' OR m.user_id>NULLIF($2,'')::uuid)ORDER BY m.user_id LIMIT $3`, project, c.AfterID, c.Limit+1)
+		rows, e := tx.Query(ctx, `SELECT e.user_id::text,u.display_name,COALESCE(h.username,''),u.enabled,
+ COALESCE(m.role,e.role), e.role, m.user_id IS NULL, COALESCE(m.version,0)
+ FROM effective_memberships e JOIN users u ON u.id=e.user_id
+ LEFT JOIN user_handles h ON h.user_id=e.user_id
+ LEFT JOIN memberships m ON m.project_id=e.project_id AND m.user_id=e.user_id
+ WHERE e.project_id=$1 AND ($2='' OR e.user_id>NULLIF($2,'')::uuid)
+ ORDER BY e.user_id LIMIT $3`, project, c.AfterID, c.Limit+1)
 		if e != nil {
 			return domain.Page[domain.Member]{}, e
 		}
@@ -181,7 +187,7 @@ func (s *DirectoryStore) Members(ctx context.Context, p access.Principal, projec
 		items := []domain.Member{}
 		for rows.Next() {
 			var v domain.Member
-			if e = rows.Scan(&v.UserID, &v.DisplayName, &v.Username, &v.Enabled, &v.Role, &v.Version); e != nil {
+			if e = rows.Scan(&v.UserID, &v.DisplayName, &v.Username, &v.Enabled, &v.Role, &v.EffectiveRole, &v.Inherited, &v.Version); e != nil {
 				return domain.Page[domain.Member]{}, e
 			}
 			items = append(items, v)

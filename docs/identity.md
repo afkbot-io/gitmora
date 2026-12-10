@@ -1,6 +1,6 @@
 # OIDC and browser sessions
 
-The authentication backend supports a self-hosted OIDC provider using Authorization Code, S256 PKCE and nonce. It accepts an external identity only after signature/issuer/audience/expiry/issued-at/nonce/authorized-party checks. An existing exact local binding is required while registration is closed. When explicitly enabled, [registration](accounts.md) may create a new account for that verified issuer/subject, with no project/operator rights; email/profile/groups never select an existing account. Disabled/deleted bindings cannot re-register. Existing API/MCP keys continue to work independently. The [human workspace](web.md) implements account/binding administration, personal key lifecycle, safe login recovery and context inspection. The [native CLI flow](cli-auth.md) explicitly approves independent OIDC-bound roots held in Darwin Keychain/Linux Secret Service. Provider back-channel logout and external permission synchronization are not implemented.
+The authentication backend supports a self-hosted OIDC provider using Authorization Code, S256 PKCE and nonce. It accepts an external identity only after signature/issuer/audience/expiry/issued-at/nonce/authorized-party checks. An existing exact local binding is required while registration is closed. When explicitly enabled, [registration](accounts.md) may create a new account for that verified issuer/subject, with no project/operator rights; claims never select an existing account. Disabled/deleted bindings cannot re-register. Existing API/MCP keys continue to work independently. The [human workspace](web.md) implements account/binding administration, personal key lifecycle, safe login recovery and context inspection. The [native CLI flow](cli-auth.md) explicitly approves independent OIDC-bound roots held in Darwin Keychain/Linux Secret Service. Provider back-channel logout and external permission synchronization are not implemented.
 
 ## Configure a local provider
 
@@ -28,17 +28,33 @@ API nodes sharing a database must use identical OIDC/public-origin/session polic
 ## Вход по паролю Gitmora
 
 Задайте `WORKGRAPH_PUBLIC_URL` и `WORKGRAPH_LOCAL_PASSWORD_LOGIN=true`
-в окружении API. После миграций установите пароль для существующего пользователя
-с логином командой `gitmorad users set-local-password --user <UUID>`.
-Команда запрашивает пароль дважды без отображения. Пароль должен занимать
-от 12 до 72 байт UTF-8. Смена пароля отзывает браузерные сессии, открытые
-этим способом.
+в окружении API. Для существующего пользователя команды выполняет оператор
+с доступом к БД:
 
-Оба способа входа можно включить одновременно. Для Keycloak Летсто задайте
-`WORKGRAPH_OIDC_ISSUER=https://id.example.com/realms/team` и
-данные отдельного клиента `gitmora`. При заданном
-`WORKGRAPH_OIDC_ACCESS_ROLE=access` ID token должен содержать эту роль
-в массиве `service_roles`. Локальные проектные роли проверяются после входа.
+```sh
+gitmorad users set-login-email --user <UUID> --email <адрес>
+gitmorad users set-local-password --user <UUID>
+```
+
+Первая команда сохраняет пароль и членство в проектах. Адрес уникален среди
+пользователей Gitmora, регистр букв при входе игнорируется. Прежний логин также
+работает. Для выдачи нового пароля выполните вторую команду. Она запрашивает
+пароль дважды без отображения. Пароль должен занимать от 12 до 72 байт UTF-8.
+Смена пароля отзывает браузерные сессии, открытые этим способом.
+
+При включённом OIDC на экране входа используется кнопка Keycloak. Для входа по
+паролю Gitmora отключите OIDC в конфигурации сервера. Для входа по email на
+стороне Keycloak включите **Login with email** и оставьте **Duplicate emails**
+выключенным. Настройки сохраняют прежние имена пользователей. При первом входе
+ранее привязанного пользователя Gitmora может сохранить адрес из подписанного
+токена с `email_verified=true`. Если адрес занят или пользователь уже имеет
+локальный адрес, его действующая учётная запись и права сохраняются. Регистрация
+с другого субъекта и уже занятым подтверждённым email завершается отказом.
+
+Для Keycloak задайте `WORKGRAPH_OIDC_ISSUER` и данные отдельного клиента
+Gitmora. При заданном `WORKGRAPH_OIDC_ACCESS_ROLE=access` ID token должен
+содержать эту роль в массиве `service_roles`. Локальные проектные роли
+проверяются после входа.
 
 ## Bind identities explicitly
 

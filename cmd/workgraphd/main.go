@@ -51,7 +51,7 @@ func main() {
 }
 
 func run(ctx context.Context, args []string, output io.Writer) error {
-	const usage = "Usage: gitmorad serve | worker | embedding-worker | migrate | init-admin | bootstrap | issue-token | grant-operator | healthcheck | gateway | deployment | identity-server | users | recovery | egress | version"
+	const usage = "Usage: gitmorad serve | worker | embedding-worker | migrate | init-admin | bootstrap | issue-token | grant-operator | healthcheck | gateway | deployment | identity-server | users | recovery | retention | egress | version"
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -68,6 +68,9 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 	}
 	if command == "egress" {
 		return egressCommand(ctx, args[1:], output)
+	}
+	if command == "retention" {
+		return retentionCommand(ctx, args[1:], output)
 	}
 	if command == "recovery" {
 		return recoveryCommand(ctx, args[1:], os.Stdin, output)
@@ -274,7 +277,8 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 		if err != nil {
 			return err
 		}
-		directoryService := directoryapp.NewService(postgres.NewDirectoryStore(pool), time.Now)
+		directoryStore := postgres.NewDirectoryStore(pool)
+		directoryService := directoryapp.NewService(directoryStore, time.Now)
 		resolver := repositoryResolver{github: githubClient}
 		if raw := os.Getenv("WORKGRAPH_GITLAB_ALLOWLIST"); raw != "" {
 			resolver.gitlab, err = gitlab.NewWithProxy(strings.Split(raw, ","), os.Getenv("WORKGRAPH_GITLAB_PROXY_URL"))
@@ -295,7 +299,7 @@ func run(ctx context.Context, args []string, output io.Writer) error {
 		if embeddings != nil {
 			retrievalService.WithEmbeddings(embeddings)
 		}
-		handler := httpapi.NewHandler(httpapi.Config{Captures: application.NewService(postgres.NewCaptureStore(pool)), Authenticator: postgres.NewCredentialStore(pool), Ready: func(ctx context.Context) error { return postgres.VerifySchema(ctx, pool) }, Forge: forgePort, Code: codePort, Retrieval: retrievalService, ContextPacks: contextapp.NewService(postgres.NewContextStore(pool), retrievalService), ContextBrowser: contextapp.NewBrowser(postgres.NewContextStore(pool)), ContextResolver: contextapp.NewResolver(postgres.NewContextStore(pool)), Directory: directoryService, Identity: identityPort, CLIEnrollment: cliEnrollment, MCPAllowedOrigins: origins, MCPPublicOrigin: publicOrigin, WebUI: webui.Embedded(publicOrigin)})
+		handler := httpapi.NewHandler(httpapi.Config{Captures: application.NewService(postgres.NewCaptureStore(pool)), Authenticator: postgres.NewCredentialStore(pool), Ready: func(ctx context.Context) error { return postgres.VerifySchema(ctx, pool) }, Forge: forgePort, Code: codePort, Retrieval: retrievalService, ContextPacks: contextapp.NewService(postgres.NewContextStore(pool), retrievalService), ContextBrowser: contextapp.NewBrowser(postgres.NewContextStore(pool)), ContextResolver: contextapp.NewResolver(postgres.NewContextStore(pool)), Directory: directoryService, Groups: directoryStore, Identity: identityPort, CLIEnrollment: cliEnrollment, MCPAllowedOrigins: origins, MCPPublicOrigin: publicOrigin, WebUI: webui.Embedded(publicOrigin)})
 		return serve(ctx, listen, handler)
 	default:
 		return errors.New("unsupported command")

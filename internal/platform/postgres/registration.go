@@ -88,6 +88,15 @@ func (s *IdentityStore) provision(ctx context.Context, i domain.Identity, config
 	if e = tx.QueryRow(ctx, `INSERT INTO users(id,display_name)VALUES($1,$2)RETURNING version`, user, name).Scan(&version); e != nil {
 		return b, e
 	}
+	if email, err := domain.LoginEmail(i.VerifiedEmail); err == nil {
+		tag, err := tx.Exec(ctx, `INSERT INTO identity_login_emails(user_id,email) VALUES($1,$2) ON CONFLICT DO NOTHING`, user, email)
+		if err != nil {
+			return b, err
+		}
+		if tag.RowsAffected() == 0 {
+			return b, domain.ErrLogin
+		}
+	}
 	b, e = scanIdentityBinding(tx.QueryRow(ctx, `INSERT INTO identity_bindings AS b(id,user_id,issuer,subject)VALUES($1,$2,$3,$4)RETURNING `+identityBindingColumns, binding, user, i.Issuer, i.Subject))
 	if e != nil {
 		return b, e

@@ -30,8 +30,8 @@ func (s *ForgeStore) authorized(ctx context.Context, subject, repository string,
 	defer tx.Rollback(ctx)
 	var role string
 	repo := domain.Repository{ID: repository}
-	err = tx.QueryRow(ctx, `SELECT m.role,r.gitlab_url,r.gitlab_project_id,r.provider FROM memberships m JOIN repositories r ON r.project_id=m.project_id JOIN users u ON u.id=m.user_id
- WHERE r.id=$1 AND m.user_id=$2 AND u.enabled FOR SHARE OF m,r,u`, repository, subject).Scan(&role, &repo.BaseURL, &repo.ProjectID, &repo.Provider)
+	err = tx.QueryRow(ctx, `SELECT locked_project_role(r.project_id,u.id),r.gitlab_url,r.gitlab_project_id,r.provider FROM repositories r JOIN users u ON u.id=$2
+ WHERE r.id=$1 AND u.enabled FOR SHARE OF r,u`, repository, subject).Scan(&role, &repo.BaseURL, &repo.ProjectID, &repo.Provider)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return access.ErrDenied
 	}

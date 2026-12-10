@@ -193,7 +193,7 @@ gitmora api get /v1/projects --server "https://$GITMORA_PUBLIC_HOST"
 
 ## Обновления, backups и диагностика
 
-Сохраните исходный revision, image IDs, ordered overlays, оба приватных state-каталога и **обе** БД: приложения и входа. Обычные `deployment down`/`identity-server down` сохраняют volumes. `down -v`, очистка shared volumes и image rollback после несовместимой миграции не являются восстановлением. Проверяйте восстановленную копию до запуска worker/public ingress. Recovery primitives не заменяют полный координатор backup/restore. [Перенос](relocation.md).
+Сохраните исходный revision, image IDs, ordered overlays, оба приватных state-каталога и **обе** БД: приложения и входа. Обычные `deployment down`/`identity-server down` сохраняют volumes. `down -v`, очистка shared volumes и image rollback после несовместимой миграции не являются восстановлением. Проверяйте восстановленную копию до запуска worker/public ingress. Recovery primitives не заменяют полный координатор backup/restore. [Перенос](relocation.md). [Резервные копии, хранение и удаление старых сессий](storage.md).
 
 Перед миграцией 28 обновите образ БД на `gitmora-postgres:18.6-vector1` и включите
 pgvector в базе приложения от имени администратора БД. Это требуется и при

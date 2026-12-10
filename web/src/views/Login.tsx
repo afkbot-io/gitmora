@@ -7,7 +7,7 @@ import { buttonStyles } from "./ui.js";
 import { AuthStory } from "./AuthStory.js";
 import { Icon } from "./Icon.js";
 
-/** Public presentation only. Passwords are handled by the shared hosted account flow. */
+/** Render the browser sign-in method configured for this installation. */
 export function Login({
   config,
   checking,
@@ -70,88 +70,67 @@ export function Login({
             <p role="status" className="text-sm text-muted">
               {translate("Подключаемся…")}
             </p>
-          ) : config.enabled ? (
+          ) : config.enabled && config.oidc_enabled !== false ? (
+            <a
+              className={buttonStyles.primary + " action-link w-full"}
+              href={loginLocalePath(loginHref ?? "/v1/auth/login", locale)}
+            >
+              {translate("Войти через Keycloak")}
+            </a>
+          ) : config.enabled && config.password_enabled && onPassword ? (
             <>
-              {config.password_enabled && onPassword && !loginHref && (
-                <form
-                  className="space-y-4 mb-4"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    const form = event.currentTarget;
-                    const values = new FormData(form);
-                    setPasswordError("");
-                    setPending(true);
-                    void onPassword(
-                      String(values.get("username") ?? ""),
-                      String(values.get("password") ?? ""),
-                    )
-                      .then(() => form.reset())
-                      .catch((cause) => setPasswordError(readableError(cause)))
-                      .finally(() => setPending(false));
-                  }}
+              <form
+                className="space-y-4 mb-4"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const form = event.currentTarget;
+                  const values = new FormData(form);
+                  setPasswordError("");
+                  setPending(true);
+                  void onPassword(
+                    String(values.get("username") ?? ""),
+                    String(values.get("password") ?? ""),
+                  )
+                    .then(() => form.reset())
+                    .catch((cause) => setPasswordError(readableError(cause)))
+                    .finally(() => setPending(false));
+                }}
+              >
+                <label className="block text-left">
+                  {translate("Email или логин")}
+                  <input
+                    className="w-full mt-1"
+                    name="username"
+                    required
+                    maxLength={254}
+                    inputMode="email"
+                    autoComplete="username"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                  />
+                </label>
+                <label className="block text-left">
+                  {translate("Пароль")}
+                  <input
+                    className="w-full mt-1"
+                    name="password"
+                    type="password"
+                    required
+                    maxLength={72}
+                    autoComplete="current-password"
+                  />
+                </label>
+                <button
+                  className={buttonStyles.primary + " w-full"}
+                  type="submit"
+                  disabled={pending}
                 >
-                  <label className="block text-left">
-                    {translate("Логин")}
-                    <input
-                      className="w-full mt-1"
-                      name="username"
-                      required
-                      maxLength={80}
-                      autoComplete="username"
-                      autoCapitalize="none"
-                      spellCheck={false}
-                    />
-                  </label>
-                  <label className="block text-left">
-                    {translate("Пароль")}
-                    <input
-                      className="w-full mt-1"
-                      name="password"
-                      type="password"
-                      required
-                      maxLength={72}
-                      autoComplete="current-password"
-                    />
-                  </label>
-                  <button
-                    className={buttonStyles.primary + " w-full"}
-                    type="submit"
-                    disabled={pending}
-                  >
-                    {translate(pending ? "Входим…" : "Войти")}
-                  </button>
-                </form>
-              )}
-              {config.oidc_enabled !== false && (
-                <a
-                  className={
-                    (config.password_enabled && !loginHref
-                      ? buttonStyles.secondary
-                      : buttonStyles.primary) + " action-link w-full"
-                  }
-                  href={loginLocalePath(loginHref ?? "/v1/auth/login", locale)}
-                >
-                  {translate(
-                    config.password_enabled && !loginHref
-                      ? "Войти через Keycloak"
-                      : "Войти",
-                  )}
-                </a>
-              )}
-              {config.registration_enabled ? (
-                <p className="text-sm mt-6 mb-0 text-center text-muted">
-                  {translate("Впервые здесь?")}{" "}
-                  <a href={loginLocalePath("/v1/auth/register", locale)}>
-                    {translate("Создать аккаунт")}
-                  </a>
-                </p>
-              ) : (
-                <p className="text-sm mt-6 mb-0 text-center text-muted">
-                  {translate(
-                    "За доступом обратитесь к администратору команды.",
-                  )}
-                </p>
-              )}
+                  {translate(pending ? "Входим…" : "Войти")}
+                </button>
+              </form>
+              <p className="text-sm mt-6 mb-0 text-center text-muted">
+                {translate("За доступом обратитесь к администратору команды.")}
+              </p>
             </>
           ) : (
             <p role="status" className="text-sm text-muted">

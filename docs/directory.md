@@ -62,6 +62,20 @@ Versions are globally monotonic safe integers. Compare an entity's current `vers
 Last enabled operator/admin protection returns 409: grant another enabled account first. Disabling removes the user's operator grant and revokes every key, while memberships remain inactive. Re-enabling does not revive keys or operator status. Logical deletion additionally removes memberships, records the retired user UUID and changes its name to `Deleted user`; historical actor IDs remain intact. This does not purge all personal data in source documents/transcripts.
 
 
+## Participant groups
+
+Project administrators can open **Members**, create a group, and add existing
+accounts by email or username. A group can connect to multiple projects, with a
+separate Read or Read and write limit for each. The effective role is the highest
+of the direct role and the capped roles from connected groups. Project
+administrator access is assigned directly.
+
+The group owner and platform operators can manage its name and membership.
+Project administrators can adjust or disconnect groups already connected to
+their projects. Disconnecting a group affects only that project. Changes to
+membership take effect in every connected project, including for previously
+issued tokens within their original scope.
+
 ## Scoped self-delegation
 
 `GET /v1/me/tokens` returns bounded owned key metadata, including `kind` (api/browser), `parent_id`, revocation time and scope/expiry. It never returns a bearer or hash. Create a child:

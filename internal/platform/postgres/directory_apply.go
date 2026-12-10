@@ -406,10 +406,14 @@ func directoryChangeUser(ctx context.Context, tx pgx.Tx, c domain.Command, r *do
 		}
 	}
 	if c.Action == domain.DeleteUser {
-		if _, e = tx.Exec(ctx, `UPDATE projects SET version=nextval('directory_revision')WHERE id IN(SELECT project_id FROM memberships WHERE user_id=$1)`, u.ID); e != nil {
+		if _, e = tx.Exec(ctx, `UPDATE projects SET version=nextval('directory_revision')
+ WHERE id IN(SELECT project_id FROM effective_memberships WHERE user_id=$1)`, u.ID); e != nil {
 			return e
 		}
 		if _, e = tx.Exec(ctx, `DELETE FROM memberships WHERE user_id=$1`, u.ID); e != nil {
+			return e
+		}
+		if _, e = tx.Exec(ctx, `DELETE FROM participant_group_members WHERE user_id=$1`, u.ID); e != nil {
 			return e
 		}
 		if e = directoryRetire(ctx, tx, "user", u.ID); e != nil {

@@ -12,6 +12,8 @@ import (
 var (
 	// ErrConflict means a revision identity was reused for different content or cannot extend its session.
 	ErrConflict = errors.New("capture conflict")
+	// ErrRetired возвращается при повторной загрузке удалённой сессии или её продолжения.
+	ErrRetired = errors.New("capture retired")
 	// ErrNotFound means no matching revision exists within an authorized repository.
 	ErrNotFound = errors.New("capture not found")
 )
