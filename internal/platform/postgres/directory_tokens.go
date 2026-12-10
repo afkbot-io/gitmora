@@ -26,12 +26,12 @@ func revokeCredentialTree(ctx context.Context, tx pgx.Tx, user, id string) error
 	return e
 }
 
-const directoryTokenColumns = `id::text,label,scopes,created_at,expires_at,revoked_at,COALESCE(parent_id::text,''),auth_kind`
+const directoryTokenColumns = `id::text,label,scopes,created_at,expires_at,revoked_at,COALESCE(parent_id::text,''),auth_kind,agent_project_access,agent_project_ids`
 
 func directoryScanToken(row pgx.Row) (domain.Token, error) {
 	var t domain.Token
 	var caps []string
-	e := row.Scan(&t.ID, &t.Label, &caps, &t.CreatedAt, &t.ExpiresAt, &t.RevokedAt, &t.ParentID, &t.Kind)
+	e := row.Scan(&t.ID, &t.Label, &caps, &t.CreatedAt, &t.ExpiresAt, &t.RevokedAt, &t.ParentID, &t.Kind, &t.ProjectAccess, &t.ProjectIDs)
 	for _, cap := range caps {
 		t.Scopes = append(t.Scopes, access.Permission(cap))
 	}
@@ -100,7 +100,16 @@ func (s *DirectoryStore) IssueToken(ctx context.Context, p access.Principal, inp
 	if record.UserID != p.UserID || record.Label != input.Label || !slices.Equal(record.Scopes, input.Scopes) || record.CreatedAt.Before(time.Now().Add(-time.Minute)) || record.CreatedAt.After(time.Now().Add(5*time.Second)) || !record.ExpiresAt.Equal(record.CreatedAt.Add(time.Duration(input.TTLSeconds)*time.Second)) {
 		return domain.Token{}, false, domain.ErrInvalid
 	}
-	if record.ExpiresAt.After(a.expires) {
+	if input.ProjectAccess != "" {
+		if a.kind != "browser" {
+			return domain.Token{}, false, domain.ErrDelegation
+		}
+		for _, project := range input.ProjectIDs {
+			if e = directoryProjectAuthority(ctx, tx, a, project, false); e != nil {
+				return domain.Token{}, false, e
+			}
+		}
+	} else if record.ExpiresAt.After(a.expires) {
 		return domain.Token{}, false, domain.ErrDelegation
 	}
 	for _, cap := range input.Scopes {
@@ -109,12 +118,14 @@ func (s *DirectoryStore) IssueToken(ctx context.Context, p access.Principal, inp
 		}
 	}
 	var depth, live int
-	e = tx.QueryRow(ctx, `WITH RECURSIVE ancestors(id,parent_id,depth)AS(SELECT id,parent_id,1 FROM api_tokens WHERE id=$1 UNION ALL SELECT t.id,t.parent_id,a.depth+1 FROM api_tokens t JOIN ancestors a ON t.id=a.parent_id WHERE a.depth<9)SELECT count(*)FROM ancestors`, p.TokenID).Scan(&depth)
-	if e != nil {
-		return domain.Token{}, false, e
-	}
-	if depth >= 8 {
-		return domain.Token{}, false, domain.ErrDelegation
+	if input.ProjectAccess == "" {
+		e = tx.QueryRow(ctx, `WITH RECURSIVE ancestors(id,parent_id,depth)AS(SELECT id,parent_id,1 FROM api_tokens WHERE id=$1 UNION ALL SELECT t.id,t.parent_id,a.depth+1 FROM api_tokens t JOIN ancestors a ON t.id=a.parent_id WHERE a.depth<9)SELECT count(*)FROM ancestors`, p.TokenID).Scan(&depth)
+		if e != nil {
+			return domain.Token{}, false, e
+		}
+		if depth >= 8 {
+			return domain.Token{}, false, domain.ErrDelegation
+		}
 	}
 	if e = tx.QueryRow(ctx, `SELECT count(*)FROM api_tokens WHERE user_id=$1 AND revoked_at IS NULL AND expires_at>now()`, p.UserID).Scan(&live); e != nil {
 		return domain.Token{}, false, e
@@ -125,7 +136,17 @@ func (s *DirectoryStore) IssueToken(ctx context.Context, p access.Principal, inp
 	if e = saveCredential(ctx, tx, record); e != nil {
 		return domain.Token{}, false, e
 	}
-	if _, e = tx.Exec(ctx, `UPDATE api_tokens SET parent_id=$2 WHERE id=$1`, record.ID, p.TokenID); e != nil {
+	if input.ProjectAccess == "" {
+		_, e = tx.Exec(ctx, `UPDATE api_tokens SET parent_id=$2 WHERE id=$1`, record.ID, p.TokenID)
+	} else {
+		ids := input.ProjectIDs
+		if ids == nil {
+			ids = []string{}
+		}
+		_, e = tx.Exec(ctx, `UPDATE api_tokens SET agent_project_access=$2,agent_project_ids=$3 WHERE id=$1`,
+			record.ID, input.ProjectAccess, ids)
+	}
+	if e != nil {
 		return domain.Token{}, false, e
 	}
 	r := domain.Receipt{RequestID: input.RequestID, Action: "issue_token", Kind: "token", EntityID: record.ID, ActorID: p.UserID}

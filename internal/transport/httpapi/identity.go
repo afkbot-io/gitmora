@@ -53,7 +53,7 @@ func identityCookies(c Config, next http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		path := r.URL.Path
-		if c.Identity == nil || len(r.Header.Values("Authorization")) > 0 || !strings.HasPrefix(path, "/v1/") || path == "/v1/auth/login" || path == "/v1/auth/register" || path == "/v1/auth/oidc/callback" || path == "/v1/auth/config" || path == "/v1/auth/cli/login" || path == "/v1/auth/cli/prepare" || path == "/v1/auth/cli/poll" || path == "/v1/auth/cli/cancel" || strings.HasSuffix(path, "/webhook") {
+		if c.Identity == nil || len(r.Header.Values("Authorization")) > 0 || !strings.HasPrefix(path, "/v1/") || path == "/v1/auth/login" || path == "/v1/auth/password" || path == "/v1/auth/register" || path == "/v1/auth/oidc/callback" || path == "/v1/auth/config" || path == "/v1/auth/cli/login" || path == "/v1/auth/cli/prepare" || path == "/v1/auth/cli/poll" || path == "/v1/auth/cli/cancel" || strings.HasSuffix(path, "/webhook") {
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -98,7 +98,14 @@ func registerIdentity(mux *http.ServeMux, c Config) {
 			writeJSON(w, 200, map[string]bool{"enabled": false})
 			return
 		}
-		writeJSON(w, 200, map[string]any{"enabled": true, "issuer": c.Identity.Config().Issuer, "login_path": "/v1/auth/login", "registration_enabled": c.Identity.Config().RegistrationEnabled})
+		config := c.Identity.Config()
+		result := map[string]any{"enabled": true, "issuer": config.Issuer,
+			"login_path": "/v1/auth/login", "registration_enabled": config.RegistrationEnabled}
+		if config.LocalPasswordEnabled {
+			result["password_enabled"] = true
+			result["oidc_enabled"] = config.Issuer != ""
+		}
+		writeJSON(w, 200, result)
 	})
 	available := func(next http.HandlerFunc) http.HandlerFunc {
 		return func(w http.ResponseWriter, r *http.Request) {
@@ -112,6 +119,54 @@ func registerIdentity(mux *http.ServeMux, c Config) {
 			next(w, r)
 		}
 	}
+	mux.HandleFunc("POST /v1/auth/password", available(func(w http.ResponseWriter, r *http.Request) {
+		config := c.Identity.Config()
+		passwordLogin, ok := c.Identity.(interface {
+			FinishPassword(context.Context, string, string, string) (domain.Login, error)
+		})
+		if !config.LocalPasswordEnabled || !ok {
+			identityError(w, domain.ErrProvider)
+			return
+		}
+		origins, site := r.Header.Values("Origin"), r.Header.Values("Sec-Fetch-Site")
+		if r.URL.RawQuery != "" || len(origins) != 1 || origins[0] != config.PublicURL ||
+			len(site) > 1 || len(site) == 1 && site[0] != "same-origin" {
+			writeError(w, 403, "csrf_rejected", "A same-origin login is required")
+			return
+		}
+		raw, ok := forgeBody(w, r, 1024)
+		if !ok {
+			return
+		}
+		var input struct {
+			Username string `json:"username"`
+			Password string `json:"password"`
+		}
+		if jsonwire.DecodeObject(raw, &input) != nil {
+			identityError(w, domain.ErrInvalid)
+			return
+		}
+		session, csrf, flow := config.CookieNames()
+		old, _ := identityCookie(r, session)
+		login, err := passwordLogin.FinishPassword(r.Context(), input.Username, input.Password, old)
+		if errors.Is(err, domain.ErrLogin) {
+			writeError(w, 401, "invalid_password_credentials", "Invalid username or password")
+			return
+		}
+		if err != nil {
+			identityError(w, err)
+			return
+		}
+		age := int(time.Until(login.Session.ExpiresAt).Seconds())
+		if age < 1 {
+			identityError(w, domain.ErrLogin)
+			return
+		}
+		identitySetCookie(w, config, session, login.Cookie, true, age)
+		identitySetCookie(w, config, csrf, login.CSRF, false, age)
+		identitySetCookie(w, config, flow, "", true, -1)
+		w.WriteHeader(http.StatusNoContent)
+	}))
 	mux.HandleFunc("GET /v1/auth/login", available(func(w http.ResponseWriter, r *http.Request) {
 		locale, e := browserLoginLocale(r, false)
 		if e != nil {

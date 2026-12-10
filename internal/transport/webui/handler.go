@@ -48,11 +48,15 @@ func New(assets fs.FS) http.Handler {
 			return
 		}
 		name := strings.TrimPrefix(r.URL.Path, "/")
-		if r.URL.Path == "/" {
+		switch r.URL.Path {
+		case "/":
 			name = "index.html"
-		} else if (r.URL.Path != "/install.sh" && r.URL.Path != "/ai.md" && !strings.HasPrefix(r.URL.Path, "/assets/")) || !fs.ValidPath(name) || strings.ContainsAny(name, "\\\x00") {
-			http.NotFound(w, r)
-			return
+		case "/install.sh", "/ai.md", "/skills/gitmora/SKILL.md":
+		default:
+			if !strings.HasPrefix(r.URL.Path, "/assets/") || !fs.ValidPath(name) || strings.ContainsAny(name, "\\\x00") {
+				http.NotFound(w, r)
+				return
+			}
 		}
 		data, err := fs.ReadFile(assets, name)
 		if err != nil {

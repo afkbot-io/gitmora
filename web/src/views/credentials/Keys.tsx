@@ -2,7 +2,7 @@ import { t as translate } from "../../domain/locale.js";
 import { buttonStyles, sharedStyles } from "../ui.js";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import type { Me, Page } from "../../domain/context.js";
+import type { Me, Page, Project } from "../../domain/context.js";
 import { readableError } from "../../domain/context.js";
 import {
   keyInput,
@@ -22,7 +22,15 @@ import {
 import { ErrorNotice, Empty, aborted, date } from "../shared.js";
 
 /** Owned credentials are account-scoped and do not require project/catalog access. */
-export function Keys({ client, me }: { client: ApiClient; me: Me }) {
+export function Keys({
+  client,
+  me,
+  agentAccess = false,
+}: {
+  client: ApiClient;
+  me: Me;
+  agentAccess?: boolean;
+}) {
   const [items, setItems] = useState<OwnedKey[]>([]);
   const [next, setNext] = useState("");
   const [error, setError] = useState("");
@@ -60,16 +68,24 @@ export function Keys({ client, me }: { client: ApiClient; me: Me }) {
     void refresh();
     return () => requests.cancel();
   }, [client, requests]);
+  const visibleItems = items.filter(
+    (item) => Boolean(item.project_access) === agentAccess,
+  );
   return (
     <section className="settings-view px-0 pb-8">
+      {agentAccess && (
+        <AgentKeyIssue client={client} me={me} onIssued={() => refresh()} />
+      )}
       <div className={sharedStyles.heading}>
         <div>
-          <h2>{translate("Личные ключи")}</h2>
-          <p className="muted text-muted">
-            {translate(
-              "Ключи и браузерные сессии вашей учётной записи. Доступ к проектам проверяется отдельно.",
-            )}
-          </p>
+          <h2>{translate(agentAccess ? "Токены агента" : "Личные ключи")}</h2>
+          {!agentAccess && (
+            <p className="muted text-muted">
+              {translate(
+                "Ключи и браузерные сессии вашей учётной записи. Доступ к проектам проверяется отдельно.",
+              )}
+            </p>
+          )}
         </div>
         <button
           className={buttonStyles.secondary}
@@ -79,43 +95,51 @@ export function Keys({ client, me }: { client: ApiClient; me: Me }) {
           {translate("Обновить список ключей")}
         </button>
       </div>
-      <div
-        className={`
+      {!agentAccess && (
+        <div
+          className={`
         credential-parent border-t border-line border-b border-line px-0
         py-5 mt-5 max-w-220 mobile:[&_.connection-scope]:grid-cols-[95px_minmax(0,_1fr)]
       `}
-      >
-        <h2>{translate("Текущее подключение")}</h2>
-        <dl className={sharedStyles.connectionScope}>
-          <dt>{translate("Идентификатор")}</dt>
-          <dd className="mono font-mono text-xs mobile:text-[16px] wrap-anywhere">
-            {me.token_id}
-          </dd>
-          <dt>{translate("Действует до")}</dt>
-          <dd>{date(me.expires_at)}</dd>
-        </dl>
-        <p className="field-help text-sm text-muted mx-0 mt-2 mb-5 leading-[1.5]">
-          {translate(
-            "Права и срок ключа ограничены текущей сессией. Выход завершит работу выданных через неё ключей.",
-          )}
-        </p>
-      </div>
-      <KeyIssue
-        key={me.token_id}
-        client={client}
-        me={me}
-        onIssued={() => refresh()}
-        now={now}
-        observed={items}
-      />
+        >
+          <h2>{translate("Текущее подключение")}</h2>
+          <dl className={sharedStyles.connectionScope}>
+            <dt>{translate("Идентификатор")}</dt>
+            <dd className="mono font-mono text-xs mobile:text-[16px] wrap-anywhere">
+              {me.token_id}
+            </dd>
+            <dt>{translate("Действует до")}</dt>
+            <dd>{date(me.expires_at)}</dd>
+          </dl>
+          <p className="field-help text-sm text-muted mx-0 mt-2 mb-5 leading-[1.5]">
+            {translate(
+              "Права и срок ключа ограничены текущей сессией. Выход завершит работу выданных через неё ключей.",
+            )}
+          </p>
+        </div>
+      )}
+      {!agentAccess && (
+        <KeyIssue
+          key={me.token_id}
+          client={client}
+          me={me}
+          onIssued={() => refresh()}
+          now={now}
+          observed={items}
+        />
+      )}
       <ErrorNotice>{error}</ErrorNotice>
-      {!items.length && !loading && !error && (
+      {!visibleItems.length && !loading && !error && (
         <Empty title={translate("Список пуст")}>
-          {translate("Обновите список или выпустите ограниченный ключ.")}
+          {translate(
+            agentAccess
+              ? "Выпустите первый токен агента."
+              : "Обновите список или выпустите ограниченный ключ.",
+          )}
         </Empty>
       )}
       <div className="owned-keys">
-        {items.map((item) => (
+        {visibleItems.map((item) => (
           <KeyRow
             key={item.id}
             item={item}
@@ -458,10 +482,22 @@ function KeyRow({
       <div className={sharedStyles.heading}>
         <div>
           <h2>{item.label}</h2>
+          {item.project_access && (
+            <p className="text-sm text-muted">
+              {item.project_access === "all"
+                ? translate("Все доступные проекты")
+                : translate("Выбранные проекты") +
+                  " (" +
+                  (item.project_ids?.length ?? 0) +
+                  ")"}
+            </p>
+          )}
           <span className="state-chip inline-block text-muted text-xs bg-canvas rounded px-2 py-1 mr-2">
-            {item.kind === "browser"
-              ? translate("Браузерная сессия")
-              : translate("API-ключ")}
+            {item.project_access
+              ? translate("MCP-токен")
+              : item.kind === "browser"
+                ? translate("Браузерная сессия")
+                : translate("API-ключ")}
           </span>
           <span className="state-chip inline-block text-muted text-xs bg-canvas rounded px-2 py-1 mr-2">
             {
@@ -528,5 +564,313 @@ function KeyRow({
         </ConfirmAction>
       )}
     </article>
+  );
+}
+
+function AgentKeyIssue({
+  client,
+  me,
+  onIssued,
+}: {
+  client: ApiClient;
+  me: Me;
+  onIssued: () => Promise<void>;
+}) {
+  const [mode, setMode] = useState<"all" | "selected">("selected");
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [projectError, setProjectError] = useState("");
+  const [projectIds, setProjectIds] = useState<string[]>([]);
+  const [selectedScopes, setSelectedScopes] = useState<string[]>(
+    me.scopes.includes("capture:read") ? ["capture:read"] : [],
+  );
+  const [error, setError] = useState("");
+  const [secret, setSecret] = useState("");
+  const [copied, setCopied] = useState(false);
+  const retry = useRef<{ fingerprint: string; id: string } | null>(null);
+  const action = useMutation(client);
+  const endpoint = location.origin + "/mcp";
+  const config = JSON.stringify(
+    {
+      mcpServers: {
+        gitmora: {
+          type: "http",
+          url: endpoint,
+          headers: { Authorization: "Bearer ${GITMORA_MCP_TOKEN}" },
+        },
+      },
+    },
+    null,
+    2,
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    async function readProjects() {
+      try {
+        const items: Project[] = [];
+        let after = "";
+        do {
+          const page = await client.request<Page<Project>>(
+            "/v1/projects",
+            undefined,
+            controller.signal,
+            { limit: 100, ...(after ? { after_id: after } : {}) },
+          );
+          items.push(...page.items.filter((item) => item.role));
+          after = page.next_id ?? "";
+        } while (after);
+        if (!controller.signal.aborted) setProjects(items);
+      } catch (e) {
+        if (!controller.signal.aborted) setProjectError(readableError(e));
+      } finally {
+        if (!controller.signal.aborted) setLoading(false);
+      }
+    }
+    void readProjects();
+    return () => controller.abort();
+  }, [client]);
+
+  async function submit(event: FormEvent) {
+    event.preventDefault();
+    if (!(event.currentTarget instanceof HTMLFormElement)) return;
+    setError("");
+    if (
+      mode === "selected" &&
+      (projectIds.length < 1 || projectIds.length > 50)
+    ) {
+      setError("Выберите от 1 до 50 проектов.");
+      return;
+    }
+    if (!selectedScopes.length) {
+      setError("Выберите хотя бы одно право чтения.");
+      return;
+    }
+    const form = new FormData(event.currentTarget);
+    const scopes = [...selectedScopes];
+    if (
+      scopes.includes("integration:read") &&
+      me.scopes.includes("directory:read")
+    ) {
+      scopes.push("directory:read");
+    }
+    const body = {
+      label: String(form.get("label") ?? "").trim(),
+      ttl_seconds: Number(form.get("period")) * 86400,
+      project_access: mode,
+      project_ids: mode === "all" ? [] : [...projectIds].sort(),
+      scopes: scopes.sort(),
+    };
+    const fingerprint = JSON.stringify(body);
+    if (retry.current?.fingerprint !== fingerprint) {
+      retry.current = { fingerprint, id: crypto.randomUUID() };
+    }
+    const accepted = await action.run<IssuedKey>(
+      "POST",
+      "/v1/me/tokens",
+      {
+        ...body,
+        request_id: retry.current.id,
+      },
+      true,
+    );
+    if (!accepted) return;
+    retry.current = null;
+    setSecret(accepted.value.secret ?? "");
+    setCopied(false);
+    if (!accepted.value.secret)
+      setError(
+        "Токен был выпущен. При необходимости отзовите его и создайте новый.",
+      );
+    await onIssued();
+  }
+
+  return (
+    <section
+      className="max-w-220 space-y-5 pb-8"
+      aria-labelledby="agent-access-title"
+    >
+      <h1 id="agent-access-title">{translate("Доступ агенту")}</h1>
+      <div className={sharedStyles.setup + " grid-cols-1"}>
+        <h2>{translate("Подключение MCP")}</h2>
+        <p className="text-muted wrap-anywhere">
+          <code>{endpoint}</code> · Streamable HTTP
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <a className={buttonStyles.text} href="/ai.md">
+            {translate("Инструкция для агента · ai.md")}
+          </a>
+          <a
+            className={buttonStyles.text}
+            href="/skills/gitmora/SKILL.md"
+            download="SKILL.md"
+          >
+            {translate("Скачать SKILL.md")}
+          </a>
+        </div>
+        <details className="mt-4">
+          <summary>{translate("Конфигурация Claude Code")}</summary>
+          <p className="text-muted wrap-anywhere">
+            {translate(
+              "Добавьте запись в .mcp.json и задайте GITMORA_MCP_TOKEN в окружении клиента.",
+            )}
+          </p>
+          <pre className="whitespace-pre-wrap wrap-anywhere p-3">{config}</pre>
+        </details>
+      </div>
+      {me.scopes.includes("credentials:manage") && (
+        <MutationForm
+          pending={action.pending || !!secret}
+          onSubmit={(event) => void submit(event)}
+          className={sharedStyles.setup + " [&_label.checkbox]:min-h-9"}
+        >
+          <h2>{translate("Выпустить токен агента")}</h2>
+          <div className={sharedStyles.formGrid}>
+            <label>
+              {translate("Название ключа")}
+              <input name="label" required maxLength={120} autoComplete="off" />
+            </label>
+            <label>
+              {translate("Срок действия в днях")}
+              <input
+                name="period"
+                type="number"
+                min={1}
+                max={365}
+                step={1}
+                defaultValue={30}
+                inputMode="numeric"
+                required
+                aria-describedby="gitmora-agent-period"
+              />
+              <small id="gitmora-agent-period">
+                {translate("От 1 до 365 дней")}
+              </small>
+            </label>
+          </div>
+          <fieldset className="mt-4 min-w-0">
+            <legend>{translate("Доступ к проектам")}</legend>
+            <label className="checkbox">
+              <input
+                type="radio"
+                name="agent-projects"
+                className="size-4! min-w-4! shrink-0!"
+                checked={mode === "selected"}
+                onChange={() => setMode("selected")}
+              />
+              {translate("Выбранные проекты")}
+            </label>
+            <label className="checkbox">
+              <input
+                type="radio"
+                name="agent-projects"
+                className="size-4! min-w-4! shrink-0!"
+                checked={mode === "all"}
+                onChange={() => setMode("all")}
+              />
+              {translate("Все доступные проекты")}
+            </label>
+            {mode === "all" ? (
+              <p className="text-muted">
+                {translate(
+                  "Доступ меняется вместе с вашим членством в проектах.",
+                )}
+              </p>
+            ) : (
+              <div
+                aria-busy={loading}
+                className="max-h-52 overflow-auto overscroll-contain"
+              >
+                {loading && (
+                  <p role="status">{translate("Загружаем проекты…")}</p>
+                )}
+                <ErrorNotice>{projectError}</ErrorNotice>
+                {projects.map((p) => (
+                  <label className="checkbox break-words" key={p.id}>
+                    <input
+                      type="checkbox"
+                      checked={projectIds.includes(p.id)}
+                      onChange={(event) => {
+                        const checked = event.target.checked;
+                        setProjectIds((current) =>
+                          checked
+                            ? [...current, p.id]
+                            : current.filter((id) => id !== p.id),
+                        );
+                      }}
+                    />
+                    {p.name}
+                  </label>
+                ))}
+              </div>
+            )}
+          </fieldset>
+          <fieldset className="mt-4 min-w-0">
+            <legend>{translate("Права токена")}</legend>
+            {permissions
+              .filter(
+                (item) =>
+                  ["capture:read", "integration:read"].includes(item.id) &&
+                  me.scopes.includes(item.id),
+              )
+              .map((item) => (
+                <label className="checkbox" key={item.id}>
+                  <input
+                    type="checkbox"
+                    checked={selectedScopes.includes(item.id)}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setSelectedScopes((current) =>
+                        checked
+                          ? [...current, item.id]
+                          : current.filter((id) => id !== item.id),
+                      );
+                    }}
+                  />
+                  {translate(item.label)}
+                </label>
+              ))}
+          </fieldset>
+          <ErrorNotice>{error}</ErrorNotice>
+          <MutationNotice action={action} />
+          <button type="submit" className={buttonStyles.primary}>
+            {translate("Выпустить токен агента")}
+          </button>
+        </MutationForm>
+      )}
+      {secret && (
+        <div className={sharedStyles.setup} aria-live="polite">
+          <h2>{translate("Сохраните токен")}</h2>
+          <p>{translate("Токен показывается один раз.")}</p>
+          <input
+            value={secret}
+            readOnly
+            aria-label={translate("Новый токен агента")}
+            className="w-full font-mono"
+          />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="button"
+              className={buttonStyles.secondary}
+              onClick={() =>
+                void navigator.clipboard
+                  .writeText(secret)
+                  .then(() => setCopied(true))
+                  .catch(() => setCopied(false))
+              }
+            >
+              {translate(copied ? "Скопировано" : "Копировать токен")}
+            </button>
+            <button
+              type="button"
+              className={buttonStyles.text}
+              onClick={() => setSecret("")}
+            >
+              {translate("Закрыть")}
+            </button>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }

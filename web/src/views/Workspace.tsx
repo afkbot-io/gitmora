@@ -356,9 +356,16 @@ export function Workspace({
               {translate("Повторить загрузку")}
             </button>
           )}
-          {view === "preferences" || view === "keys" ? (
+          {view === "keys" ? (
+            <Keys client={client} me={me} agentAccess />
+          ) : view === "preferences" ? (
             <>
               <Preferences client={client} me={me} onMe={onMe} />
+              {me.scopes.includes("credentials:manage") && (
+                <a className={buttonStyles.secondary} href="#view=keys">
+                  {translate("Доступ агенту")}
+                </a>
+              )}
               {me.scopes.includes("credentials:manage") && (
                 <details className="mt-8 border-t border-line pt-5">
                   <summary className="text-sm font-medium">

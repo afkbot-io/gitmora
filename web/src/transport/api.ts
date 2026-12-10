@@ -42,6 +42,7 @@ const diagnostics: Record<string, string> = {
   cli_enrollment_conflict:
     "Запрос CLI изменился или уже завершён. Обновите его состояние перед новым решением.",
 
+  invalid_password_credentials: "Неверный логин или пароль.",
   identity_conflict:
     "Привязка уже существует или её версия изменилась. Обновите OIDC-привязки перед новым изменением.",
   identity_unavailable:

@@ -135,6 +135,13 @@ export function App() {
         checking={checking}
         error={error}
         retryLogout={logoutFailed ? logout : undefined}
+        onPassword={async (username, password) => {
+          await client.request("/v1/auth/password", { username, password });
+          const current = await client.request<Me>("/v1/me");
+          authenticated.current = true;
+          setError("");
+          setMe(current);
+        }}
         {...(cliCode ? { loginHref: cliLoginPath(cliCode) } : {})}
       />
     );

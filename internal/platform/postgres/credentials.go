@@ -38,15 +38,26 @@ func saveCredential(ctx context.Context, writer credentialWriter, record access.
 
 // Authenticate rejects malformed, expired, revoked or disabled identities on every request.
 func (s *CredentialStore) Authenticate(ctx context.Context, raw string) (access.Principal, error) {
+	return s.authenticate(ctx, raw, false)
+}
+
+// AuthenticateMCP accepts agent keys in addition to legacy API keys on the MCP transport.
+func (s *CredentialStore) AuthenticateMCP(ctx context.Context, raw string) (access.Principal, error) {
+	return s.authenticate(ctx, raw, true)
+}
+
+func (s *CredentialStore) authenticate(ctx context.Context, raw string, mcp bool) (access.Principal, error) {
 	hash := access.CredentialHash(raw)
 	if hash == "" {
 		return access.Principal{}, access.ErrUnauthenticated
 	}
 	var principal access.Principal
-	var scopes []string
-	err := s.pool.QueryRow(ctx, `SELECT t.id::text,t.user_id::text,t.scopes FROM api_tokens t
+	var scopes, projects []string
+	var mode string
+	err := s.pool.QueryRow(ctx, `SELECT t.id::text,t.user_id::text,t.scopes,t.agent_project_access,t.agent_project_ids FROM api_tokens t
 		JOIN users u ON u.id=t.user_id
-		WHERE t.secret_hash=$1 AND t.auth_kind='api' AND t.revoked_at IS NULL AND t.expires_at>now() AND u.enabled`, hash).Scan(&principal.TokenID, &principal.UserID, &scopes)
+		WHERE t.secret_hash=$1 AND t.auth_kind='api' AND t.revoked_at IS NULL AND t.expires_at>now()
+		AND u.enabled AND (t.agent_project_access='' OR $2)`, hash, mcp).Scan(&principal.TokenID, &principal.UserID, &scopes, &mode, &projects)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return access.Principal{}, access.ErrUnauthenticated
 	}
@@ -55,6 +66,9 @@ func (s *CredentialStore) Authenticate(ctx context.Context, raw string) (access.
 	}
 	for _, scope := range scopes {
 		principal.Scopes = append(principal.Scopes, access.Permission(scope))
+	}
+	if mode == "selected" {
+		principal.AgentProjectIDs = projects
 	}
 	return principal, nil
 }

@@ -10,7 +10,13 @@ import (
 )
 
 func TestLocalAssetsAndStrictMissingPaths(t *testing.T) {
-	h := webui.New(fstest.MapFS{"index.html": {Data: []byte("<html>local app</html>")}, "assets/app-12345678.js": {Data: []byte("export {}")}, "install.sh": {Data: []byte("#!/bin/sh\nexit 0\n")}, "ai.md": {Data: []byte("# Gitmora\ncontext.search\n")}})
+	h := webui.New(fstest.MapFS{
+		"index.html":              {Data: []byte("<html>local app</html>")},
+		"assets/app-12345678.js":  {Data: []byte("export {}")},
+		"install.sh":              {Data: []byte("#!/bin/sh\nexit 0\n")},
+		"ai.md":                   {Data: []byte("# Gitmora\ncontext.search\n")},
+		"skills/gitmora/SKILL.md": {Data: []byte("---\nname: gitmora\n---")},
+	})
 	for _, tc := range []struct {
 		path        string
 		status      int
@@ -19,6 +25,8 @@ func TestLocalAssetsAndStrictMissingPaths(t *testing.T) {
 		{"/", 200, "no-store", "text/html"},
 		{"/install.sh", 200, "no-store", "text/plain"},
 		{"/ai.md", 200, "no-store", "text/markdown; charset=utf-8"},
+		{"/skills/gitmora/SKILL.md", 200, "no-store", "text/markdown; charset=utf-8"},
+		{"/skills/gitmora/other.md", 404, "no-store", ""},
 		{"/other.md", 404, "no-store", ""},
 		{"/assets/app-12345678.js", 200, "public, max-age=31536000, immutable", "javascript"},
 		{"/v1/missing", 404, "no-store", ""},

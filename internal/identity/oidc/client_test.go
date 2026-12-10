@@ -62,6 +62,12 @@ func TestRealSignedOIDCCodeExchangeRejectsInvalidClaims(t *testing.T) {
 			case "azp":
 				claims["aud"] = []string{"workgraph", "other"}
 				claims["azp"] = "other"
+			case "service_access":
+				claims["service_roles"] = []string{"access"}
+			case "wrong_service_role":
+				claims["service_roles"] = []string{"reader"}
+			case "scalar_service_role":
+				claims["service_roles"] = "access"
 			}
 			header := map[string]any{"alg": "RS256", "kid": "fixture", "typ": "JWT"}
 			if mode == "oversized_jwk" {
@@ -113,6 +119,32 @@ func TestRealSignedOIDCCodeExchangeRejectsInvalidClaims(t *testing.T) {
 			mode = bad
 			if _, e := client.Exchange(context.Background(), "fixture-code", verifier, nonce); e == nil || strings.Contains(e.Error(), "synthetic") {
 				t.Fatal("invalid proof accepted or secret leaked", e)
+			}
+		})
+	}
+
+	config.AccessRole = "access"
+	protected, e := adapter.New(config, "synthetic-client-secret")
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, tc := range []struct {
+		claimMode string
+		allowed   bool
+	}{
+		{"missing_service_role", false},
+		{"wrong_service_role", false},
+		{"scalar_service_role", false},
+		{"service_access", true},
+	} {
+		t.Run(tc.claimMode, func(t *testing.T) {
+			mode = tc.claimMode
+			identity, err := protected.Exchange(context.Background(), "fixture-code", verifier, nonce)
+			if tc.allowed && (err != nil || identity.Subject != "subject-1") {
+				t.Fatalf("authorized account did not retain its subject: %+v, %v", identity, err)
+			}
+			if !tc.allowed && err == nil {
+				t.Fatal("account without the client access role was accepted")
 			}
 		})
 	}
