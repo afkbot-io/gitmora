@@ -118,12 +118,26 @@ func (s *ContextStore) Read(ctx context.Context, p access.Principal, q domain.Qu
 
 // contextTree proves every traversed edge from an actual root, with exact parent bytes,
 // immutable source scope (including nanoseconds) and originator. Forged declarations never expand a stream.
-const contextTree = `WITH RECURSIVE scoped AS MATERIALIZED (
+// При выборе окна по UUID рекурсия может проверить цепочку в пределах его
+// заявленного корня. Проверка связей, хешей и происхождения выполняется ниже.
+const contextTree = `WITH RECURSIVE requested_window AS MATERIALIZED (
+ SELECT s.repository_id,s.session_id,COALESCE(c.root_session_id,s.session_id) AS root_id
+ FROM repositories r JOIN capture_sessions s ON s.repository_id=r.id
+ LEFT JOIN capture_continuations c ON (c.repository_id,c.session_id)=(s.repository_id,s.session_id)
+ WHERE r.project_id=$1 AND ($2::text='' OR r.id=NULLIF($2,'')::uuid)
+ AND s.session_id=NULLIF($3,'')::uuid
+), requested_family AS MATERIALIZED (
+ SELECT repository_id,session_id FROM requested_window
+ UNION SELECT repository_id,root_id FROM requested_window
+ UNION SELECT c.repository_id,c.session_id FROM requested_window target
+ JOIN capture_continuations c ON (c.repository_id,c.root_session_id)=(target.repository_id,target.root_id)
+), scoped AS MATERIALIZED (
  SELECT s.repository_id,s.session_id,s.originator_id,s.latest_revision,x.started_at_text,x.agent_name,x.country_id,x.task_id,x.title,
  COALESCE(c.root_session_id,s.session_id) AS root_id,COALESCE(c.segment,1) AS segment,c.previous_session_id,c.previous_revision,c.previous_digest,c.reason
  FROM capture_sessions s JOIN repositories r ON r.id=s.repository_id JOIN capture_context_scopes x ON x.repository_id=s.repository_id AND x.session_id=s.session_id
  LEFT JOIN capture_continuations c ON c.repository_id=s.repository_id AND c.session_id=s.session_id
- WHERE r.project_id=$1 AND ($2::text='' OR s.repository_id::text=$2)
+ WHERE r.project_id=$1 AND ($2::text='' OR s.repository_id=NULLIF($2,'')::uuid)
+ AND ($3::text='' OR $4::text<>'' OR $7::text<>'' OR (s.repository_id,s.session_id) IN (SELECT repository_id,session_id FROM requested_family))
 ), seeds AS MATERIALIZED (
  SELECT s.* FROM scoped s WHERE ($3::text<>'' AND s.session_id::text=$3)
  OR($4::text<>'' AND EXISTS(SELECT 1 FROM capture_revision_commits rc JOIN commits c ON c.repository_id=rc.repository_id AND c.sha=rc.sha AND c.confirmed_at IS NOT NULL WHERE rc.repository_id=s.repository_id AND rc.session_id=s.session_id AND rc.sha=$4))
