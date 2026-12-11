@@ -17,10 +17,15 @@ import (
 )
 
 // RetrievalStore owns rebuildable source projections and their independently leased indexing work.
-type RetrievalStore struct{ pool *pgxpool.Pool }
+type RetrievalStore struct {
+	pool        *pgxpool.Pool
+	searchSlots chan struct{}
+}
 
 // NewRetrievalStore uses the shared pool; source writes remain owned by their original contexts.
-func NewRetrievalStore(pool *pgxpool.Pool) *RetrievalStore { return &RetrievalStore{pool} }
+func NewRetrievalStore(pool *pgxpool.Pool) *RetrievalStore {
+	return &RetrievalStore{pool: pool, searchSlots: make(chan struct{}, max(1, int(pool.Config().MaxConns)/2))}
+}
 
 // enqueueCaptureIndex projects an existing transactional capture outbox event into the source queue.
 func enqueueCaptureIndex(ctx context.Context, tx pgx.Tx, repository, session string, revision, outbox int64) error {

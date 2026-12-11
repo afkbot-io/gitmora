@@ -38,14 +38,18 @@ func (s *ContextStore) Browse(ctx context.Context, p access.Principal, q domain.
  FROM capture_sessions s JOIN repositories r ON r.id=s.repository_id JOIN capture_context_scopes x ON (x.repository_id,x.session_id)=(s.repository_id,s.session_id)
  JOIN capture_revisions v ON (v.repository_id,v.session_id,v.revision)=(s.repository_id,s.session_id,s.latest_revision)
  LEFT JOIN capture_continuations c ON (c.repository_id,c.session_id)=(s.repository_id,s.session_id)
- WHERE r.project_id=$1 AND ($2::text='' OR s.repository_id::text=$2) AND ($3::text='' OR (s.repository_id::text,s.session_id::text)>($3,$4)) ORDER BY s.repository_id::text,s.session_id::text LIMIT $5`
+ WHERE r.project_id=$1 AND ($2::text='' OR s.repository_id=NULLIF($2,'')::uuid)
+ AND ($3::text='' OR (s.repository_id,s.session_id)>(NULLIF($3,'')::uuid,NULLIF($4,'')::uuid))
+ ORDER BY s.repository_id,s.session_id LIMIT $5`
 			args := []any{q.ProjectID, q.RepositoryID, after.RepositoryID, after.ID, q.Limit + 1}
 			if q.Order == "recent" {
 				statement = `SELECT s.repository_id,s.session_id,s.latest_revision,v.digest,x.agent_name,COALESCE(c.segment,1) AS segment,v.created_at,COALESCE(NULLIF(x.title,''),x.agent_name)
  FROM capture_sessions s JOIN repositories r ON r.id=s.repository_id JOIN capture_context_scopes x ON (x.repository_id,x.session_id)=(s.repository_id,s.session_id)
  JOIN capture_revisions v ON (v.repository_id,v.session_id,v.revision)=(s.repository_id,s.session_id,s.latest_revision)
  LEFT JOIN capture_continuations c ON (c.repository_id,c.session_id)=(s.repository_id,s.session_id)
- WHERE r.project_id=$1 AND ($2::text='' OR s.repository_id::text=$2) AND ($3::text='' OR (v.created_at,s.repository_id::text,s.session_id::text)<(NULLIF($3::text,'')::timestamptz,$4,$5)) ORDER BY v.created_at DESC,s.repository_id::text DESC,s.session_id::text DESC LIMIT $6`
+ WHERE r.project_id=$1 AND ($2::text='' OR s.repository_id=NULLIF($2,'')::uuid)
+ AND ($3::text='' OR (v.created_at,s.repository_id,s.session_id)<(NULLIF($3,'')::timestamptz,NULLIF($4,'')::uuid,NULLIF($5,'')::uuid))
+ ORDER BY v.created_at DESC,s.repository_id DESC,s.session_id DESC LIMIT $6`
 				at := ""
 				if after.ObservedAt != nil {
 					at = after.ObservedAt.UTC().Format(time.RFC3339Nano)
